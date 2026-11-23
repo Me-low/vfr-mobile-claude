@@ -1,0 +1,23 @@
+{
+  "name": "vfr-mobile",
+  "version": "0.4.0",
+  "private": true,
+  "scripts": {
+    "copy-libs": "mkdir -p www/lib && cp node_modules/maplibre-gl/dist/maplibre-gl.js node_modules/maplibre-gl/dist/maplibre-gl.css www/lib/",
+    "postinstall": "npm run copy-libs",
+    "sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/geolocation": "^7.0.0",
+    "@capacitor/filesystem": "^7.0.0",
+    "capacitor-baro": "file:plugins/capacitor-baro",
+    "maplibre-gl": "^4.7.1",
+    "capacitor-pdfmap": "file:plugins/capacitor-pdfmap"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0",
+    "typescript": "^5.5.0"
+  }
+}

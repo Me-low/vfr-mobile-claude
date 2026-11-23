@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VFR Prévol</title>
+<link rel="stylesheet" href="lib/maplibre-gl.css"><link rel="stylesheet" href="css/app.css"></head>
+<body>
+<div id="bar"><button class="tab on" data-t="map">Carte</button><button class="tab" data-t="prevol">Prévol</button><button class="tab" data-t="maps">Cartes</button><button id="btn-follow" class="on">Suivre</button><button id="btn-mode">Nord↑</button><button id="btn-zin">+</button><button id="btn-zout">−</button></div>
+<div id="tele">
+  <div><small>GS kt</small><b id="t-gs">--</b></div><div><small>CAP</small><b id="t-hdg">---</b></div>
+  <div><small>RTE</small><b id="t-trk">---</b></div><div><small>DÉR</small><b id="t-drift">--</b></div>
+  <div><small id="t-alt-l">ALT GPS</small><b id="t-alt">--</b></div><div><small>FL</small><b id="t-fl">---</b></div>
+  <div><small>QNH hPa</small><span><input id="in-qnh" type="number" value="1013"><button id="btn-qnh">auto</button></span></div>
+</div>
+<div id="maprot"><div id="map"></div><div id="hint" hidden>Aucune carte.<br>Onglet <b>Cartes</b> → importer un PDF.</div></div>
+<div id="mapsui"><button id="btn-import">Importer un PDF…</button><div id="maps-list"></div></div>
+<div id="calib" hidden><div id="cwrap"><div id="cmap"></div><div id="reticle"></div></div><div id="cpanel"><div>Place le réticule sur un point connu, puis tape ses coordonnées ou un code OACI.</div><input id="c-pos" placeholder="45.82 -1.07  |  454923N 0010438W  |  LFBI"><button id="c-add">Ajouter ce point</button><div id="c-list"></div><div id="c-info"></div><button id="c-ok">Terminer</button><button id="c-cancel">Annuler</button></div></div>
+<div id="prevol">
+  <div id="airac"></div><button id="btn-db">Mettre à jour la base</button>
+  <p><input id="in-route" placeholder="Route : LFBI LFBH LFBX" value="LFBI LFBH"></p>
+  <div>Vp <input id="in-vp" type="number" value="95"> Vent <input id="in-wd" type="number" value="0">° <input id="in-ws" type="number" value="0">kt Dm <input id="in-mv" type="number" value="0"> (est +)</div>
+  <button id="btn-go">Calculer + météo</button><div id="out"></div>
+</div>
+<script src="lib/maplibre-gl.js"></script><script src="js/geodesy.js"></script><script src="js/sensors.js"></script><script src="js/airac-db.js"></script><script src="js/maps.js"></script><script src="js/app.js"></script>
+</body></html>
