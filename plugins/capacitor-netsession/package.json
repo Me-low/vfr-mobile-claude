@@ -1,0 +1,7 @@
+{
+  "name": "capacitor-netsession",
+  "version": "0.0.1",
+  "files": ["android/"],
+  "capacitor": { "android": { "src": "android" } },
+  "peerDependencies": { "@capacitor/core": ">=7.0.0" }
+}

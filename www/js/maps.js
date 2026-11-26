@@ -1,5 +1,5 @@
 // Cartes importées depuis le téléphone : PDF -> calage -> tuiles à la demande (plugin natif PdfMap)
-const PdfMap = (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.PdfMap) || null;
+const PdfMap = plug('PdfMap');
 const EMPTY_TILE = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0)).buffer;
 const b64buf = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
 
@@ -10,6 +10,7 @@ const Maps = (() => {
   const save = () => localStorage.setItem(KEY, JSON.stringify(st));
   return { st, save,
     active: () => st.items.find(i => i.id === st.active) || null,
+    vacItem: () => st.items.find(i => i.id === st.vac && i.model) || null,
     metaFor: it => modelMeta(it.model) };
 })();
 
@@ -31,9 +32,9 @@ function parsePos(s) {
 
 if (PdfMap && typeof maplibregl !== 'undefined') {
   maplibregl.addProtocol('pdfmap', async p => {
-    const m = p.url.match(/pdfmap:\/\/(\d+)\/(\d+)\/(\d+)/), it = Maps.active();
+    const m = p.url.match(/pdfmap:\/\/([\w-]+)\/(\d+)\/(\d+)\/(\d+)/), it = m && Maps.st.items.find(i => i.id === m[1]);
     if (!m || !it || !it.model) return { data: EMPTY_TILE };
-    try { const r = await PdfMap.tile({ id: it.id, z: +m[1], x: +m[2], y: +m[3], model: it.model }); return { data: r.data ? b64buf(r.data) : EMPTY_TILE }; }
+    try { const r = await PdfMap.tile({ id: it.id, z: +m[2], x: +m[3], y: +m[4], model: it.model }); return { data: r.data ? b64buf(r.data) : EMPTY_TILE }; }
     catch { return { data: EMPTY_TILE }; }
   });
 }
@@ -41,13 +42,22 @@ if (PdfMap && typeof maplibregl !== 'undefined') {
 // ---- liste des cartes ----
 function renderMaps() {
   const box = $('maps-list');
-  if (!PdfMap) { box.innerHTML = '<p>Import disponible uniquement dans l’appli Android.</p>'; return; }
-  box.innerHTML = Maps.st.items.map(it => `<div class="mapitem ${it.id === Maps.st.active ? 'act' : ''}">
-    <b>${it.name}</b><br><small>${it.model ? 'calée · erreur moyenne ' + it.model.rms + ' m' : 'à caler'}${it.id === Maps.st.active ? ' · <span class="green">active</span>' : ''}</small><br>
-    ${it.model ? `<button data-a="use" data-id="${it.id}">Utiliser</button>` : ''}
-    <button data-a="cal" data-id="${it.id}">Caler</button><button data-a="json" data-id="${it.id}">Calage .json</button><button data-a="del" data-id="${it.id}">Supprimer</button></div>`).join('') || '<p>Aucune carte importée.</p>';
+  if (!PdfMap) { box.innerHTML = '<p class="empty">Import disponible uniquement dans l’appli Android.</p>'; return; }
+  const vacOp = Math.round((Maps.st.vacOpacity ?? 0.85) * 100);
+  box.innerHTML = Maps.st.items.map(it => { const vac = it.kind === 'vac', on = vac ? it.id === Maps.st.vac : it.id === Maps.st.active;
+    return `<div class="card mapitem ${on ? 'act' : ''}">
+    <div class="title">${it.name}<span class="chipact">${vac ? 'VAC' : 'OACI'}</span>${on ? '<span class="chipact">' + (vac ? 'Affichée' : 'Active') + '</span>' : ''}</div>
+    <div class="sup">${it.model ? 'Calée · erreur moyenne ' + it.model.rms + ' m' : 'À caler'}</div>
+    ${vac && on ? `<input type="range" min="10" max="100" value="${vacOp}" data-a="op" aria-label="Opacité de la VAC">` : ''}
+    <div class="actions">${it.model ? `<button class="btn tonal" data-a="use" data-id="${it.id}">${vac ? (on ? 'Masquer' : 'Afficher') : 'Utiliser'}</button>` : ''}
+    <button class="btn text" data-a="cal" data-id="${it.id}">Caler</button><button class="btn text" data-a="json" data-id="${it.id}">Calage .json</button><button class="btn text" data-a="del" data-id="${it.id}">Supprimer</button></div></div>`; }).join('')
+    || '<p class="empty">Aucune carte importée. Touche « Carte OACI » pour ajouter ta carte.</p>';
 }
-async function activate(it) { Maps.st.active = it.id; Maps.save(); renderMaps(); if (window.loadActiveMap) await loadActiveMap(); }
+async function activate(it, forceOn) {
+  if (it.kind === 'vac') { Maps.st.vac = (Maps.st.vac === it.id && !forceOn) ? null : it.id; Maps.save(); renderMaps(); if (window.loadVac) loadVac(); return; }
+  Maps.st.active = it.id; Maps.save(); renderMaps(); if (window.loadActiveMap) await loadActiveMap();
+}
+$('maps-list').oninput = e => { if (e.target.dataset.a === 'op') { Maps.st.vacOpacity = e.target.value / 100; Maps.save(); if (typeof map !== 'undefined' && map && map.getLayer('vac')) map.setPaintProperty('vac', 'raster-opacity', Maps.st.vacOpacity); } };
 $('maps-list').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   const it = Maps.st.items.find(i => i.id === b.dataset.id); if (!it) return;
@@ -57,21 +67,23 @@ $('maps-list').onclick = async e => {
     else if (b.dataset.a === 'json') {
       const r = await PdfMap.pick({ type: 'json' }), pts = JSON.parse(r.text);
       it.pts = pts.map(p => ({ x: +p.x, y: +p.y, lat: +p.lat, lon: +p.lon })); it.model = buildModel(it.pts, it.W, it.H);
-      await PdfMap.clear({ id: it.id }); await activate(it);
+      await PdfMap.clear({ id: it.id }); await activate(it, true);
     } else if (b.dataset.a === 'del') {
       if (!confirm('Supprimer « ' + it.name + ' » ?')) return;
       await PdfMap.remove({ id: it.id }); Maps.st.items = Maps.st.items.filter(i => i !== it);
-      if (Maps.st.active === it.id) Maps.st.active = null; Maps.save(); renderMaps(); if (window.loadActiveMap) await loadActiveMap();
+      if (Maps.st.active === it.id) Maps.st.active = null; if (Maps.st.vac === it.id) Maps.st.vac = null; Maps.save(); renderMaps(); if (window.loadActiveMap) await loadActiveMap(); if (window.loadVac) loadVac();
     }
   } catch (err) { if (!/annul/i.test(err.message || '')) alert(err.message || err); }
 };
-$('btn-import').onclick = async () => {
+async function importPdf(kind) {
   try {
     const r = await PdfMap.pick({ type: 'pdf' });
-    const it = { id: r.id, name: r.name.replace(/\.pdf$/i, ''), W: r.W, H: r.H, pts: [], model: null };
+    const it = { id: r.id, name: r.name.replace(/\.pdf$/i, ''), W: r.W, H: r.H, pts: [], model: null, kind };
     Maps.st.items.push(it); Maps.save(); renderMaps(); calibrate(it);
   } catch (err) { if (!/annul/i.test(err.message || '')) alert(err.message || err); }
-};
+}
+$('btn-import').onclick = () => importPdf('oaci');
+$('btn-import-vac').onclick = () => importPdf('vac');
 
 // ---- calage : on pose le réticule sur un point connu, on tape ses coordonnées (ou son code OACI) ----
 const CK = 1e-6, CM0 = 0.5;   // la page est posée dans le plan Mercator : 1 point PDF = 1e-6
@@ -108,7 +120,7 @@ $('c-cancel').onclick = () => { $('calib').hidden = true; if (cmap) { cmap.remov
 $('c-ok').onclick = async () => {
   try { cit.pts = cpts; cit.model = buildModel(cpts, cit.W, cit.H); modelMeta(cit.model); }
   catch (e) { $('c-info').textContent = e.message; return; }
-  await PdfMap.clear({ id: cit.id }); $('c-cancel').onclick(); await activate(cit);
+  await PdfMap.clear({ id: cit.id }); $('c-cancel').onclick(); await activate(cit, true);
   document.querySelector('.tab[data-t="map"]').click();
 };
 renderMaps();

@@ -1,0 +1,41 @@
+AJOUT À FAIRE DANS app.py (appli PC) : export du briefing vers le téléphone
+==========================================================================
+
+1) Dans api_notams(), repère la construction de LAST_BRIEFING_CONTEXT et ajoute la ligne "route_points" :
+
+    LAST_BRIEFING_CONTEXT = {
+        "run_id": run_id, "depart": dep, "arrivee": arr, "win_start": start, "win_end": end,
+        "altitude_vol": req.altitude_vol, "notams": notams_out, "_items_to_ask": to_ask, "zones": zones_out,
+        "route_points": route_points,          # <-- AJOUTER cette ligne
+    }
+
+2) Colle cette route n'importe où dans app.py, après les autres routes @app.get / @app.post :
+
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+
+    @app.get("/api/export-mobile")
+    def api_export_mobile():
+        """Briefing prêt à être importé dans l'appli mobile (onglet Briefing > Importer un briefing PC)."""
+        ctx = LAST_BRIEFING_CONTEXT
+        if not ctx:
+            return JSONResponse({"error": "Lance d'abord un briefing NOTAM."}, status_code=400)
+        wx = LAST_METEO["data"] if LAST_METEO["key"] == (ctx["depart"], ctx["arrivee"]) else {}
+        rp = ctx.get("route_points") or [
+            {"label": ctx["depart"], "coords": get_airport_coords(ctx["depart"])},
+            {"label": ctx["arrivee"], "coords": get_airport_coords(ctx["arrivee"])},
+        ]
+        payload = {
+            "version": 1, "source": "pc", "generated": datetime.now(timezone.utc).isoformat(),
+            "depart": ctx["depart"], "arrivee": ctx["arrivee"],
+            "win_start": ctx["win_start"].isoformat(), "win_end": ctx["win_end"].isoformat(),
+            "altitude_vol": ctx["altitude_vol"],
+            "notams": [{k: v for k, v in n.items() if k not in ("raw", "sup_text")} for n in ctx["notams"]],
+            "zones": ctx["zones"], "meteo": wx or {}, "route_points": rp,
+        }
+        return JSONResponse(jsonable_encoder(payload),
+                            headers={"Content-Disposition": 'attachment; filename="briefing_mobile.json"'})
+
+3) Utilisation : fais ton briefing sur le PC (NOTAM + météo + analyse), puis ouvre dans le navigateur
+   http://localhost:<port de ton appli>/api/export-mobile  -> le fichier briefing_mobile.json se télécharge.
+   Copie-le sur le téléphone, puis dans l'appli : Briefing > Importer un briefing PC.
