@@ -65,7 +65,23 @@ function modelMeta(M) {   // emprise (lon/lat) de la page + zooms utiles (grande
   return { bounds: [w - pad, s - pad, e + pad, n + pad], minzoom, maxzoom: Math.max(mz, minzoom + 1), tileSize: 512 };
 }
 
-const plug = n => (window.Capacitor && Capacitor.registerPlugin && Capacitor.getPlatform() !== 'web') ? Capacitor.registerPlugin(n) : null;
+// Accès aux plugins natifs Capacitor : registerPlugin (si capacitor.js est chargé) ou, à défaut, ponts natifs bruts
+const isNative = () => { const C = window.Capacitor; return !!C && ((C.isNativePlatform && C.isNativePlatform()) || (C.getPlatform && C.getPlatform() !== 'web') || !!C.nativePromise); };
+function nativeProxy(name, C) {
+  return new Proxy({}, { get: (_, m) => {
+    if (m === 'then') return undefined;
+    if (m === 'addListener') return (ev, cb) => Promise.resolve((C.addListener && C.addListener(name, ev, cb)) || { remove() { } });
+    if (m === 'watchPosition') return (opts, cb) => Promise.resolve(C.nativeCallback(name, 'watchPosition', opts || {}, (d, e) => cb(d, e)));
+    return opts => C.nativePromise(name, m, opts || {});
+  } });
+}
+function plug(name) {
+  const C = window.Capacitor; if (!isNative()) return null;
+  if (C.registerPlugin) { try { return C.registerPlugin(name); } catch { } }
+  if (C.Plugins && C.Plugins[name]) return C.Plugins[name];
+  return C.nativePromise ? nativeProxy(name, C) : null;
+}
+const pluginAvailable = n => { const C = window.Capacitor; if (!C) return false; if (C.isPluginAvailable) { try { return !!C.isPluginAvailable(n); } catch { } } return !!(C.PluginHeaders || []).some(h => h.name === n); };
 const pt = (lon, lat) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [lon, lat] } });
 const fc = f => ({ type: 'FeatureCollection', features: f });
 function circleRing(lat, lon, meters) {   // anneau [lon, lat] d'un cercle

@@ -122,3 +122,5 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;margin:0;cu
 .sumline{font:500 14px/20px Roboto,system-ui,sans-serif}.zrow{display:flex;gap:8px;align-items:center;margin:6px 0;font:400 14px/20px Roboto,system-ui,sans-serif}
 .dot{width:12px;height:12px;border-radius:6px;flex:none}.dot.ACTIVE{background:#e53935}.dot.PLANIFIEE{background:#fb8c00}.dot.POTENTIELLE{background:#fdd835}
 input[type=range]{width:100%;accent-color:var(--md-primary);margin:8px 0 0}
+
+#hint>div{max-width:280px}

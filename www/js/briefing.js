@@ -74,7 +74,7 @@ const Briefing = (() => {
     finally { $('btn-notam').disabled = false; }
   }
   async function importPc() {
-    const P = plug('PdfMap'); if (!P) return status('Disponible uniquement dans l’appli Android.');
+    const P = plug('PdfMap'); if (!P) return status('Module natif indisponible : ouvre Réglages > Diagnostic.');
     try {
       const r = await P.pick({ type: 'json' }), j = JSON.parse(r.text);
       if (!j || !Array.isArray(j.notams)) throw new Error('Fichier non reconnu : exporte-le depuis l’appli PC (adresse /api/export-mobile).');
