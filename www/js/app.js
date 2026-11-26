@@ -1,5 +1,5 @@
-const Cap = window.Capacitor || {}, GeoPlugin = Cap.Plugins && Cap.Plugins.Geolocation;
-const GS_MIN = 20;  // kt : en dessous la boussole commande, au-dessus la route GPS
+const Geolocation = plug('Geolocation');
+const gsMin = () => +localStorage.getItem('vfr.gsmin') || 20;   // kt : en dessous la boussole commande, au-dessus la route GPS
 let map, me, route = [], follow = true, trackUp = false, lastRefresh = 0;
 const S = { gs: null, trk: null, hdgMag: null, hdgTrue: null, hdgTarget: null, lat: null, lon: null, altGps: null, hpa: null };
 const mv = () => +$('in-mv').value || 0;
@@ -8,7 +8,7 @@ const baroAlt = (h, ref) => 145366.45 * (1 - Math.pow(h / ref, 0.190284));
 
 // Télémétrie (texte) ; la carte est animée séparément dans frame()
 function refresh() {
-  const gps = S.gs != null && S.gs >= GS_MIN && S.trk != null;
+  const gps = S.gs != null && S.gs >= gsMin() && S.trk != null;
   S.hdgTarget = gps ? S.trk : (S.hdgMag != null ? norm(S.hdgMag + mv()) : null);
   const trkMag = S.trk != null && S.gs >= 5 ? norm(S.trk - mv()) : null;
   $('t-gs').textContent = S.gs != null ? Math.round(S.gs) : '--';
@@ -32,17 +32,39 @@ let meta, trailC = [], fix = null, shownPos = null, lastFixLine = 0;
 const geo = (id, data) => map.getSource(id).setData(data);
 
 const BASE = location.origin + location.pathname.replace(/[^/]*$/, '');   // URL absolue (les workers n'acceptent pas les relatives)
+let pendingFit = false;
+let hpV = 0, hpT = -1e9;
+const hudPad = () => { const n = performance.now(); if (n - hpT > 400) { hpT = n; const t = $('tele'); hpV = (window.innerHeight > window.innerWidth && t) ? t.offsetHeight + 24 : 0; } return hpV; };   // le bandeau d'instruments ne doit pas masquer l'avion (mesure mise en cache)
+function fitChart() {
+  pendingFit = false; if (!meta) return;
+  const [w, s, e, n] = meta.bounds, px = (e - w) * .08, py = (n - s) * .08;
+  map.setMaxBounds(null); map.setMinZoom(0); map.setMaxZoom(meta.maxzoom + 2.5);
+  map.fitBounds(meta.bounds, { padding: { top: 10, left: 10, right: 10, bottom: hudPad() + 10 }, animate: false });
+  map.setMinZoom(Math.max(0, map.getZoom() - 0.8));
+  map.setMaxBounds([[w - px, s - py], [e + px, n + py]]);       // impossible de sortir de la carte
+}
 function setOaci(tiles, m) {
   meta = m; $('hint').hidden = true;
   if (map.getLayer('oaci')) map.removeLayer('oaci');
   if (map.getSource('oaci')) map.removeSource('oaci');
   map.addSource('oaci', { type: 'raster', tileSize: m.tileSize, minzoom: m.minzoom, maxzoom: m.maxzoom, bounds: m.bounds, tiles: [tiles] });
-  map.addLayer({ id: 'oaci', type: 'raster', source: 'oaci', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, 'airports');
-  map.setMaxZoom(m.maxzoom + 2.5); map.fitBounds(m.bounds, { padding: 10, animate: false }); drawAirports();
+  map.addLayer({ id: 'oaci', type: 'raster', source: 'oaci', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, map.getLayer('vac') ? 'vac' : 'airports');
+  if ($('maprot').style.display === 'none') pendingFit = true; else fitChart();
+  drawAirports(); applyMapTheme();
 }
+let vacShown = true;
+function loadVac() {   // carte d'aérodrome (VAC) par-dessus la carte OACI
+  if (!map || !map.getSource || !map.getSource('airports')) return;
+  if (map.getLayer('vac')) map.removeLayer('vac'); if (map.getSource('vac')) map.removeSource('vac');
+  const it = Maps.vacItem(); $('btn-vac').style.display = it ? 'grid' : 'none'; if (!it) return;
+  let m; try { m = modelMeta(it.model); } catch { return; }
+  map.addSource('vac', { type: 'raster', tileSize: 512, minzoom: m.minzoom, maxzoom: m.maxzoom, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
+  map.addLayer({ id: 'vac', type: 'raster', source: 'vac', layout: { visibility: vacShown ? 'visible' : 'none' }, paint: { 'raster-opacity': Maps.st.vacOpacity ?? 0.85, 'raster-fade-duration': 0 } }, 'airports');
+}
+$('btn-vac').onclick = () => { vacShown = !vacShown; if (map.getLayer('vac')) map.setLayoutProperty('vac', 'visibility', vacShown ? 'visible' : 'none'); $('btn-vac').classList.toggle('on', vacShown); };
 async function loadActiveMap() {
   const it = Maps.active();
-  if (it && it.model && PdfMap) return setOaci('pdfmap://{z}/{x}/{y}', Maps.metaFor(it));
+  if (it && it.model && PdfMap) return setOaci(`pdfmap://${it.id}/{z}/{x}/{y}`, Maps.metaFor(it));
   try { const m = await (await fetch('map/meta.json')).json(); if (m && m.bounds) return setOaci(BASE + 'map/{z}/{x}/{y}.webp', m); } catch { }
   meta = null; if (map.getLayer('oaci')) { map.removeLayer('oaci'); map.removeSource('oaci'); }
   $('hint').hidden = false;
@@ -53,18 +75,27 @@ function initMap() {
     style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#0f172a' } }] } });
   map.touchZoomRotate.disableRotation();
   map.on('load', () => {
-    for (const id of ['airports', 'trail', 'ahead', 'route', 'routepts']) map.addSource(id, { type: 'geojson', data: EMPTY });
+    for (const id of ['airports', 'bzones', 'bpts', 'acc', 'trail', 'ahead', 'aheadpts', 'route', 'routepts']) map.addSource(id, { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'airports', type: 'circle', source: 'airports', paint: { 'circle-radius': 7, 'circle-color': '#facc15', 'circle-opacity': .12, 'circle-stroke-color': '#facc15', 'circle-stroke-width': 1, 'circle-stroke-opacity': .7 } });
+    const zc = ['match', ['get', 'status'], 'ACTIVE', '#e53935', 'PLANIFIEE', '#fb8c00', '#fdd835'];
+    map.addLayer({ id: 'bzones-fill', type: 'fill', source: 'bzones', paint: { 'fill-color': zc, 'fill-opacity': 0.26 } }, 'airports');
+    map.addLayer({ id: 'bzones-line', type: 'line', source: 'bzones', paint: { 'line-color': zc, 'line-width': 2.5 } }, 'airports');
+    map.addLayer({ id: 'bpts', type: 'circle', source: 'bpts', paint: { 'circle-radius': 7, 'circle-color': ['match', ['get', 'cat'], 'CRITIQUE', '#e53935', '#fb8c00'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+    for (const l of ['bzones-fill', 'bpts']) map.on('click', l, e => { const f = e.features[0].properties;
+      new maplibregl.Popup({ closeButton: false }).setLngLat(e.lngLat).setHTML(`<b>${f.name}</b><br>${f.sub || ''}`).addTo(map); });
+    map.addLayer({ id: 'acc', type: 'fill', source: 'acc', paint: { 'fill-color': '#3b82f6', 'fill-opacity': .18 } });
     map.addLayer({ id: 'trail', type: 'line', source: 'trail', paint: { 'line-color': '#22d3ee', 'line-width': 2 } });
     map.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': '#e11d48', 'line-width': 3.5 } });
     map.addLayer({ id: 'routepts', type: 'circle', source: 'routepts', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#e11d48', 'circle-stroke-width': 2 } });
-    map.addLayer({ id: 'ahead', type: 'line', source: 'ahead', paint: { 'line-color': '#22d3ee', 'line-width': 3, 'line-dasharray': [2, 2] } });
+    map.addLayer({ id: 'ahead-case', type: 'line', source: 'ahead', paint: { 'line-color': '#000', 'line-width': 7, 'line-opacity': .55 } });
+    map.addLayer({ id: 'ahead', type: 'line', source: 'ahead', paint: { 'line-color': '#22d3ee', 'line-width': 3.5 } });
+    map.addLayer({ id: 'aheadpts', type: 'circle', source: 'aheadpts', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#0891b2', 'circle-stroke-width': 2 } });
     map.on('click', 'airports', e => { const f = e.features[0].properties;
       new maplibregl.Popup({ closeButton: false }).setLngLat(e.lngLat).setHTML(`<b>${f.icao}</b> ${f.name}<br>${f.elev || '?'} ft`).addTo(map); });
     const el = document.createElement('div');
-    el.innerHTML = '<svg viewBox="-12 -12 24 24" width="40" height="40"><path d="M0-11 L8 9 L0 5 L-8 9Z" fill="#2563eb" stroke="#fff" stroke-width="2"/></svg>';
+    el.innerHTML = '<svg viewBox="-14 -14 28 28" width="48" height="48"><circle r="13" fill="#2563eb" fill-opacity=".25"/><path d="M0-12 L9 10 L0 6 L-9 10Z" fill="#2563eb" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>';
     me = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' });
-    loadActiveMap(); startSensors(); requestAnimationFrame(frame);
+    loadActiveMap(); loadVac(); if (typeof Briefing !== 'undefined') Briefing.drawMap(); startSensors(); requestAnimationFrame(frame);
   });
   map.on('dragstart', () => { follow = false; $('btn-follow').classList.remove('on'); });
 }
@@ -76,44 +107,73 @@ function drawAirports() {
 }
 
 // Boucle d'affichage 60 Hz : position extrapolée entre deux fixes GPS + cap lissé (comme les apps de navigation)
-let lastT = 0;
+let lastT = 0, lastVec = 0;
+function vector(pos, dir, gs) {   // route projetée : 10 min de vol (2 NM mini), repères toutes les 2 min
+  if (dir == null) { geo('ahead', EMPTY); geo('aheadpts', EMPTY); return; }
+  const end = destPoint(pos[0], pos[1], dir, gs >= 5 ? Math.max(2, gs / 6) : 2), ticks = [];
+  if (gs >= 5) for (let k = 2; k <= 10; k += 2) { const q = destPoint(pos[0], pos[1], dir, gs * k / 60); ticks.push(pt(q[1], q[0])); }
+  geo('ahead', line([[pos[1], pos[0]], [end[1], end[0]]])); geo('aheadpts', fc(ticks));
+}
 function frame(t) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
   if (S.hdgTarget != null) S.hdgTrue = S.hdgTrue == null ? S.hdgTarget : norm(S.hdgTrue + dAng(S.hdgTarget, S.hdgTrue) * Math.min(1, dt * 8));
   if (!fix) return;
+  const moving = fix.gs >= 5 && fix.trk != null;
   let pos = [fix.lat, fix.lon];
-  if (fix.gs >= 5 && fix.trk != null) pos = destPoint(fix.lat, fix.lon, fix.trk, fix.gs / 3600 * Math.min(2.5, (t - fix.t) / 1000));
+  if (moving) pos = destPoint(fix.lat, fix.lon, fix.trk, fix.gs / 3600 * Math.min(2.5, (t - fix.t) / 1000));
   shownPos = pos; const ll = [pos[1], pos[0]];
-  me.setLngLat(ll).setRotation(S.hdgTrue || 0); if (!me._map) me.addTo(map);
+  me.setLngLat(ll).setRotation(S.hdgTrue != null ? S.hdgTrue : (moving ? fix.trk : 0)); if (!me._map) me.addTo(map);
+  if (t - lastVec > 100) { lastVec = t; vector(pos, moving ? fix.trk : S.hdgTrue, moving ? fix.gs : 0); }
   if (follow) map.jumpTo({ center: ll, bearing: trackUp && S.hdgTrue != null ? S.hdgTrue : 0,
-    padding: { top: trackUp ? $('map').clientHeight * 0.35 : 0, bottom: 0, left: 0, right: 0 } });
+    padding: { top: trackUp ? $('map').clientHeight * 0.3 : 0, bottom: hudPad(), left: 0, right: 0 } });
 }
 
 // ---------- Capteurs ----------
+const gpsSt = (t, s) => { $('gpsst').textContent = t; $('gpsst').dataset.s = s || (/refus|impossible|Error|erreur/i.test(t) ? 'err' : 'warn'); };
 function onGps(p) {
   if (!p) return; const c = p.coords;
-  S.lat = c.latitude; S.lon = c.longitude; S.gs = c.speed != null ? c.speed * 1.94384 : null;
+  S.lat = c.latitude; S.lon = c.longitude; S.gs = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null;
   S.trk = c.heading != null && !isNaN(c.heading) ? c.heading : null; S.altGps = c.altitude;
   fix = { lat: S.lat, lon: S.lon, gs: S.gs || 0, trk: S.trk, t: performance.now() };
+  const out = meta && (S.lon < meta.bounds[0] || S.lon > meta.bounds[2] || S.lat < meta.bounds[1] || S.lat > meta.bounds[3]);
+  gpsSt(out ? 'Position hors de la carte' : 'GPS ±' + Math.round(c.accuracy || 0) + ' m', out ? 'warn' : 'ok');
   if (map && map.getSource('trail')) {
     trailC.push([S.lon, S.lat]); if (trailC.length > 3000) trailC.shift(); geo('trail', line(trailC));
-    geo('ahead', S.trk != null && S.gs >= 5 ? line([[S.lon, S.lat], destPoint(S.lat, S.lon, S.trk, 5).reverse()]) : EMPTY);
+    geo('acc', circlePoly(S.lat, S.lon, c.accuracy || 0));
   }
-  refresh();
+  refresh(); if (!route.length) autoDecl(S.lat, S.lon);
 }
-async function startSensors() {
+async function startGps() {
+  gpsSt('GPS : demande d’autorisation…');
   try {
-    if (GeoPlugin) { await GeoPlugin.requestPermissions(); GeoPlugin.watchPosition({ enableHighAccuracy: true }, onGps); }
-    else navigator.geolocation.watchPosition(onGps, null, { enableHighAccuracy: true });
-  } catch (e) { $('t-trk').textContent = 'GPS ?'; }
+    if (Geolocation) {
+      let p = await Geolocation.checkPermissions();
+      if (p.location !== 'granted') p = await Geolocation.requestPermissions({ permissions: ['location'] });
+      if (p.location !== 'granted') { gpsSt('GPS refusé : autorise la localisation dans les réglages Android'); return; }
+      gpsSt('GPS : recherche du signal…');
+      await Geolocation.watchPosition({ enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }, (pos, err) => { if (err) gpsSt('GPS : ' + (err.message || err)); else onGps(pos); });
+    } else if (navigator.geolocation) navigator.geolocation.watchPosition(onGps, e => gpsSt('GPS : ' + e.message), { enableHighAccuracy: true });
+  } catch (e) { gpsSt('GPS : ' + (e.message || e)); }
+}
+function startSensors() {
+  startGps();
   Sensors.startCompass(h => { S.hdgMag = h; throttled(); });
   Sensors.startBaro(h => { S.hpa = S.hpa == null ? h : S.hpa * 0.9 + h * 0.1; throttled(); });
 }
-$('btn-follow').onclick = () => { follow = !follow; $('btn-follow').classList.toggle('on', follow); };
-$('btn-mode').onclick = () => { trackUp = !trackUp; $('btn-mode').textContent = trackUp ? 'Route↑' : 'Nord↑'; if (!trackUp && map) map.easeTo({ bearing: 0, padding: { top: 0 }, duration: 300 }); };
+$('btn-follow').onclick = () => { follow = true; $('btn-follow').classList.add('on'); if (shownPos && map) map.easeTo({ center: [shownPos[1], shownPos[0]], duration: 300 }); };
+$('btn-mode').onclick = () => { trackUp = !trackUp; $('btn-mode').innerHTML = svgIcon(trackUp ? 'navigation' : 'north'); if (!trackUp && map) map.easeTo({ bearing: 0, padding: { top: 0, bottom: hudPad(), left: 0, right: 0 }, duration: 300 }); };
 $('btn-zin').onclick = () => map && map.zoomIn(); $('btn-zout').onclick = () => map && map.zoomOut();
-$('in-qnh').oninput = refresh; $('in-mv').oninput = refresh;
+let mvManual = false;
+function autoDecl(lat, lon) {   // déclinaison magnétique du lieu et du jour, hors ligne (WMM2025)
+  if (mvManual || !isFinite(lat) || !isFinite(lon)) return;
+  const now = new Date(), d = WMM.declination(lat, lon, 0, now), old = now.getUTCFullYear() >= WMM.validUntil;
+  $('in-mv').value = d.toFixed(1);
+  $('mv-hint').textContent = `Auto WMM2025 : ${Math.abs(d).toFixed(1)}° ${d >= 0 ? 'Est' : 'Ouest'}${old ? ' (modèle expiré)' : ''}`; refresh();
+}
+$('in-qnh').oninput = refresh;
+$('in-mv').oninput = () => { mvManual = true; $('mv-hint').textContent = 'Valeur saisie à la main'; refresh(); };
+$('btn-mvauto').onclick = () => { mvManual = false; const p = route[0] && route[0].ll || shownPos || (meta && [(meta.bounds[1] + meta.bounds[3]) / 2, (meta.bounds[0] + meta.bounds[2]) / 2]); if (p) autoDecl(p[0], p[1]); };
 
 // ---------- Réseau : METAR/TAF, QNH auto ----------
 const AWC = 'https://aviationweather.gov/api/data';
@@ -149,6 +209,7 @@ async function planRoute() {
   html += `<tr><th>Total</th><td></td><td>${tot.toFixed(1)}</td><td></td><td>${Math.round(tt)}</td></tr></table>`;
   for (const r of route) html += `<h4>${r.id}${AirDB.get(r.id) ? ' ' + AirDB.get(r.id).name : ''}</h4><pre>${raw[r.id] || 'METAR indisponible'}\n${taf[r.id] || 'TAF indisponible'}</pre>`;
   $('out').innerHTML = html;
+  if (route.length) autoDecl(route[0].ll[0], route[0].ll[1]);
   if (map && map.getSource('route')) {
     const c = route.map(r => [r.ll[1], r.ll[0]]);
     geo('route', line(c));
@@ -164,10 +225,47 @@ function renderAirac() { const s = AirDB.status(); $('airac').className = s.lvl;
 $('btn-db').onclick = async () => { $('airac').textContent = 'Mise à jour…'; const ok = await AirDB.ensureFresh(true); renderAirac(); if (!ok) $('airac').textContent += ' (échec : réseau ?)'; drawAirports(); };
 renderAirac(); AirDB.ensureFresh().then(() => { renderAirac(); drawAirports(); });
 
-const PANELS = { map: 'maprot', prevol: 'prevol', maps: 'mapsui' };
+const PANELS = { map: 'maprot', prevol: 'prevol', maps: 'mapsui', brief: 'briefui', set: 'setui' };
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b));
   for (const [t, id] of Object.entries(PANELS)) $(id).style.display = b.dataset.t === t ? 'block' : 'none';
-  if (b.dataset.t === 'map') setTimeout(() => map && map.resize(), 50);
+  $('btn-import').style.display = b.dataset.t === 'maps' ? 'inline-flex' : 'none';
+  if (b.dataset.t === 'map') setTimeout(() => { if (map) { map.resize(); if (pendingFit) fitChart(); } }, 60);
 });
 initMap();
+
+// ---------- Encoche / barres système : marges réelles fournies par Android ----------
+const Insets = plug('Insets');
+async function applyInsets() {
+  if (Insets) { try { const i = await Insets.get(), st = document.documentElement.style;
+    st.setProperty('--sat', i.top + 'px'); st.setProperty('--sar', i.right + 'px'); st.setProperty('--sab', i.bottom + 'px'); st.setProperty('--sal', i.left + 'px'); } catch { } }
+  if (map) map.resize();
+}
+[0, 300, 1200].forEach(ms => setTimeout(applyInsets, ms));
+window.addEventListener('resize', () => setTimeout(applyInsets, 250));
+if (screen.orientation) screen.orientation.addEventListener('change', () => setTimeout(applyInsets, 400));
+
+// Carte en mode sombre : fond de page et luminosité réduite pour limiter l'éblouissement
+function applyMapTheme() {
+  if (!map || !map.getLayer || !map.getLayer('oaci')) return;
+  const dark = document.documentElement.dataset.theme === 'dark';
+  try { map.setPaintProperty('oaci', 'raster-brightness-max', dark ? 0.72 : 1);
+    map.setPaintProperty('bg', 'background-color', getComputedStyle(document.documentElement).getPropertyValue('--md-surface-highest').trim() || '#e2e2e9'); } catch { }
+}
+window.addEventListener('themechange', applyMapTheme);
+
+// ---------- Confort d'usage : écran allumé, bouton retour ----------
+let wake = null;
+async function keepAwake() {
+  try { if (navigator.wakeLock && localStorage.getItem('vfr.awake') !== '0' && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch { }
+}
+$('sw-awake').checked = localStorage.getItem('vfr.awake') !== '0';
+$('sw-awake').onchange = e => { localStorage.setItem('vfr.awake', e.target.checked ? '1' : '0'); if (!e.target.checked && wake) { wake.release(); wake = null; } else keepAwake(); };
+document.addEventListener('visibilitychange', keepAwake); keepAwake();
+const AppPlug = plug('App');
+if (AppPlug) AppPlug.addListener('backButton', () => {   // retour : ferme le calage, revient à la carte, puis met en arrière-plan (jamais de fermeture accidentelle en vol)
+  if (!$('calib').hidden) return $('c-cancel').onclick();
+  const cur = document.querySelector('.tab.on');
+  if (cur && cur.dataset.t !== 'map') return document.querySelector('.tab[data-t="map"]').click();
+  if (AppPlug.minimizeApp) AppPlug.minimizeApp();
+});

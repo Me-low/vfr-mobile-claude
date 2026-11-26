@@ -8,7 +8,7 @@ const Sensors = {
     }, true);
   },
   async startBaro(cb) {
-    const B = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Baro;
+    const B = plug('Baro');
     if (!B) return false;
     try { await B.addListener('pressure', e => cb(e.hpa)); await B.start(); return true; } catch { return false; }
   }

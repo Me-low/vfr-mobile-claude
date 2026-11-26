@@ -1,24 +1,122 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#f9f9ff">
 <title>VFR Prévol</title>
 <link rel="stylesheet" href="lib/maplibre-gl.css"><link rel="stylesheet" href="css/app.css"></head>
 <body>
-<div id="bar"><button class="tab on" data-t="map">Carte</button><button class="tab" data-t="prevol">Prévol</button><button class="tab" data-t="maps">Cartes</button><button id="btn-follow" class="on">Suivre</button><button id="btn-mode">Nord↑</button><button id="btn-zin">+</button><button id="btn-zout">−</button></div>
-<div id="tele">
-  <div><small>GS kt</small><b id="t-gs">--</b></div><div><small>CAP</small><b id="t-hdg">---</b></div>
-  <div><small>RTE</small><b id="t-trk">---</b></div><div><small>DÉR</small><b id="t-drift">--</b></div>
-  <div><small id="t-alt-l">ALT GPS</small><b id="t-alt">--</b></div><div><small>FL</small><b id="t-fl">---</b></div>
-  <div><small>QNH hPa</small><span><input id="in-qnh" type="number" value="1013"><button id="btn-qnh">auto</button></span></div>
+<div id="app">
+  <nav id="nav">
+    <button class="nav-item tab on" data-t="map"><span class="pill"><i data-i="map"></i></span><span class="lbl">Carte</span></button>
+    <button class="nav-item tab" data-t="prevol"><span class="pill"><i data-i="flight"></i></span><span class="lbl">Prévol</span></button>
+    <button class="nav-item tab" data-t="brief"><span class="pill"><i data-i="warning"></i></span><span class="lbl">Briefing</span></button>
+    <button class="nav-item tab" data-t="maps"><span class="pill"><i data-i="layers"></i></span><span class="lbl">Cartes</span></button>
+    <button class="nav-item tab" data-t="set"><span class="pill"><i data-i="settings"></i></span><span class="lbl">Réglages</span></button>
+  </nav>
+  <main id="content">
+    <section id="maprot" class="screen">
+      <div id="map"></div>
+      <div id="gpsst" data-s="warn">GPS : …</div>
+      <div id="hint" hidden>Aucune carte.<br>Va dans <b>Cartes</b> pour importer un PDF.</div>
+      <div id="maphud">
+        <div id="tele">
+          <div class="m"><small>GS kt</small><b id="t-gs">--</b></div><div class="m"><small>CAP</small><b id="t-hdg">---</b></div>
+          <div class="m"><small>RTE</small><b id="t-trk">---</b></div><div class="m"><small>DÉRIVE</small><b id="t-drift">--</b></div>
+          <div class="m"><small id="t-alt-l">ALT GPS ft</small><b id="t-alt">--</b></div><div class="m"><small>NIVEAU</small><b id="t-fl">---</b></div>
+          <div class="m span2"><small>QNH hPa</small><span class="qnh"><input id="in-qnh" type="number" inputmode="decimal" value="1013"><button id="btn-qnh" class="btn text sm">Auto</button></span></div>
+        </div>
+        <div id="fabs">
+          <button id="btn-vac" class="fab sm" aria-label="Afficher ou masquer la carte d’aérodrome" style="display:none"><i data-i="layers"></i></button>
+          <button id="btn-zin" class="fab sm" aria-label="Zoom avant"><i data-i="add"></i></button>
+          <button id="btn-zout" class="fab sm" aria-label="Zoom arrière"><i data-i="remove"></i></button>
+          <button id="btn-mode" class="fab sm" aria-label="Orientation de la carte"><i data-i="north"></i></button>
+          <button id="btn-follow" class="fab on" aria-label="Centrer sur ma position"><i data-i="my_location"></i></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="prevol" class="screen">
+      <header class="appbar"><h1>Prévol</h1></header>
+      <div class="card">
+        <label class="tf"><span>Route (codes OACI)</span><input id="in-route" placeholder="LFBI LFBH LFBX" value="LFBI LFBH" autocapitalize="characters"></label>
+        <div class="row">
+          <label class="tf"><span>Vp kt</span><input id="in-vp" type="number" inputmode="decimal" value="95"></label>
+          <label class="tf"><span>Vent °</span><input id="in-wd" type="number" inputmode="decimal" value="0"></label>
+          <label class="tf"><span>Vent kt</span><input id="in-ws" type="number" inputmode="decimal" value="0"></label>
+          <label class="tf"><span>Décl. °E</span><input id="in-mv" type="number" value="0"></label>
+        </div>
+        <div class="sup mvline"><span id="mv-hint"></span><button id="btn-mvauto" class="btn text sm">Auto</button></div>
+        <button id="btn-go" class="btn filled wide">Calculer et météo</button>
+      </div>
+      <div id="out"></div>
+      <div class="card">
+        <div class="title">Base d’aérodromes</div>
+        <div id="airac" class="sup"></div>
+        <button id="btn-db" class="btn tonal"><i data-i="refresh"></i>Mettre à jour</button>
+      </div>
+    </section>
+
+    <section id="briefui" class="screen">
+      <header class="appbar"><h1>Briefing</h1></header>
+      <div class="card">
+        <div class="row2">
+          <label class="tf"><span>Départ (UTC)</span><input id="nb-start" type="datetime-local"></label>
+          <label class="tf"><span>Durée HHMM</span><input id="nb-dur" type="number" inputmode="numeric" value="0300"></label>
+        </div>
+        <div class="row2">
+          <label class="tf"><span>Altitude ft</span><input id="nb-alt" type="number" inputmode="numeric" value="3500"></label>
+          <label class="tf"><span>FL max</span><input id="nb-flmax" type="number" inputmode="numeric" value="115"></label>
+        </div>
+        <div class="sup">Route reprise de l’onglet Prévol (codes OACI).</div>
+        <button id="btn-notam" class="btn filled"><i data-i="warning"></i>Charger les NOTAM</button>
+        <button id="btn-bimport" class="btn tonal"><i data-i="upload"></i>Importer un briefing PC</button>
+        <div id="nb-status" class="sup"></div>
+      </div>
+      <div id="brief-out"></div>
+    </section>
+
+    <section id="mapsui" class="screen">
+      <header class="appbar"><h1>Cartes</h1></header>
+      <div class="card"><div class="title">Carte d’aérodrome (VAC)</div>
+        <div class="sup">Importe une VAC en PDF, cale-la sur 2 points (ou le code OACI de l’aérodrome), puis affiche-la par-dessus la carte.</div>
+        <button id="btn-import-vac" class="btn tonal"><i data-i="upload"></i>Importer une VAC</button></div>
+      <div id="maps-list"></div>
+    </section>
+    <button id="btn-import" class="fab ext" style="display:none"><i data-i="add"></i>Carte OACI</button>
+
+    <section id="setui" class="screen">
+      <header class="appbar"><h1>Réglages</h1></header>
+      <div class="card">
+        <div class="title">Thème</div>
+        <div id="seg-theme" class="seg"><button data-v="auto">Auto</button><button data-v="light">Clair</button><button data-v="dark">Sombre</button></div>
+        <div class="li">
+          <div><div class="title">Couleurs dynamiques</div><div id="dyn-sub" class="sup"></div></div>
+          <label class="sw"><input id="sw-dyn" type="checkbox"><span></span></label>
+        </div>
+      </div>
+      <div class="card">
+        <div class="li"><div><div class="title">Écran toujours allumé</div><div class="sup">Empêche la mise en veille pendant l’utilisation</div></div>
+          <label class="sw"><input id="sw-awake" type="checkbox" checked><span></span></label></div>
+      </div>
+      <div class="card">
+        <label class="tf"><span>Seuil boussole → route GPS (kt)</span><input id="in-gsmin" type="number" inputmode="numeric" value="20"></label>
+        <div class="sup">Sous ce seuil, la carte suit la boussole ; au-dessus, la route sol GPS.</div>
+      </div>
+      <div class="card"><div class="title">À propos</div>
+        <div class="sup">VFR Prévol · aide à la préparation et à la navigation. Elle ne remplace ni les cartes, ni les NOTAM, ni les documents officiels en vigueur.</div></div>
+    </section>
+  </main>
 </div>
-<div id="maprot"><div id="map"></div><div id="hint" hidden>Aucune carte.<br>Onglet <b>Cartes</b> → importer un PDF.</div></div>
-<div id="mapsui"><button id="btn-import">Importer un PDF…</button><div id="maps-list"></div></div>
-<div id="calib" hidden><div id="cwrap"><div id="cmap"></div><div id="reticle"></div></div><div id="cpanel"><div>Place le réticule sur un point connu, puis tape ses coordonnées ou un code OACI.</div><input id="c-pos" placeholder="45.82 -1.07  |  454923N 0010438W  |  LFBI"><button id="c-add">Ajouter ce point</button><div id="c-list"></div><div id="c-info"></div><button id="c-ok">Terminer</button><button id="c-cancel">Annuler</button></div></div>
-<div id="prevol">
-  <div id="airac"></div><button id="btn-db">Mettre à jour la base</button>
-  <p><input id="in-route" placeholder="Route : LFBI LFBH LFBX" value="LFBI LFBH"></p>
-  <div>Vp <input id="in-vp" type="number" value="95"> Vent <input id="in-wd" type="number" value="0">° <input id="in-ws" type="number" value="0">kt Dm <input id="in-mv" type="number" value="0"> (est +)</div>
-  <button id="btn-go">Calculer + météo</button><div id="out"></div>
+
+<div id="calib" hidden>
+  <header class="appbar small"><button id="c-cancel" class="icon-btn" aria-label="Fermer"><i data-i="close"></i></button><h1>Caler la carte</h1><button id="c-ok" class="btn filled">Terminer</button></header>
+  <div id="cwrap"><div id="cmap"></div><div id="reticle"></div></div>
+  <div id="cpanel" class="sheet">
+    <div class="sup">Place le réticule sur un point connu, puis tape ses coordonnées ou un code OACI.</div>
+    <label class="tf"><span>Coordonnées ou OACI</span><input id="c-pos" placeholder="45.82 -1.07  ·  454923N 0010438W  ·  LFBI"></label>
+    <button id="c-add" class="btn tonal"><i data-i="add"></i>Ajouter ce point</button>
+    <div id="c-list"></div><div id="c-info" class="sup"></div>
+  </div>
 </div>
-<script src="lib/maplibre-gl.js"></script><script src="js/geodesy.js"></script><script src="js/sensors.js"></script><script src="js/airac-db.js"></script><script src="js/maps.js"></script><script src="js/app.js"></script>
+<script src="lib/maplibre-gl.js"></script><script src="js/geodesy.js"></script><script src="js/theme.js"></script><script src="js/sensors.js"></script><script src="js/airac-db.js"></script><script src="js/wmm.js"></script><script src="js/notam.js"></script><script src="js/maps.js"></script><script src="js/app.js"></script><script src="js/briefing.js"></script>
 </body></html>

@@ -43,14 +43,55 @@ function buildModel(pts, W, H) {
     rms: Math.round(Math.sqrt(errs.reduce((s, e) => s + e * e, 0) / errs.length)), max: Math.round(Math.max(...errs)), errs };
 }
 const outM = (z, lat) => 40075016.686 * Math.cos(rad(lat)) / (512 * Math.pow(2, z));
-function modelMeta(M) {   // emprise (lon/lat) de la page + zooms utiles
-  let w = 1e9, s = 1e9, e = -1e9, n = -1e9;
-  for (let la = 30; la < 60; la += 0.1) for (let lo = -15; lo < 20; lo += 0.1) {
-    const [x, y] = geoToPdf(M, la, lo);
-    if (x >= 0 && y >= 0 && x <= M.W && y <= M.H) { w = Math.min(w, lo); e = Math.max(e, lo); s = Math.min(s, la); n = Math.max(n, la); }
-  }
-  if (w > e) throw new Error('Calage incohérent : la page ne tombe pas en Europe.');
-  const mpp = 1 / Math.hypot(M.a[0], M.a[1]); let mz = 12;
-  for (let z = 8; z <= 12; z++) if (outM(z, (s + n) / 2) <= mpp / 6) { mz = z; break; }
-  return { bounds: [w - .05, s - .05, e + .05, n + .05], minzoom: 4, maxzoom: mz, tileSize: 512 };
+function lccInv(X, Y, n = LCC_N, phi = LCC_PHI) {   // plan Lambert (m) -> [lat, lon]
+  const rho0 = lccRho0(n, phi), dy = rho0 - Y, rho = Math.hypot(X, dy), th = Math.atan2(X, dy);
+  const t = lccT(rad(phi)) * Math.pow(rho / rho0, 1 / n); let p = Math.PI / 2 - 2 * Math.atan(t);
+  for (let i = 0; i < 8; i++) { const s = Math.sin(p); p = Math.PI / 2 - 2 * Math.atan(t * Math.pow((1 - WGS_E * s) / (1 + WGS_E * s), WGS_E / 2)); }
+  return [p * 180 / Math.PI, th / n * 180 / Math.PI];
 }
+function pdfToGeo(M, x, y) {   // point PDF -> [lat, lon]
+  const ar = M.a[0], ai = M.a[1], d = ar * ar + ai * ai, wr = x - M.b[0], wi = y - M.b[1];
+  return lccInv((wr * ar + wi * ai) / d, -((wi * ar - wr * ai) / d));
+}
+function modelMeta(M) {   // emprise (lon/lat) de la page + zooms utiles (grande carte OACI comme petite VAC)
+  const pts = [];
+  for (let i = 0; i <= 4; i++) for (const [x, y] of [[M.W * i / 4, 0], [M.W * i / 4, M.H], [0, M.H * i / 4], [M.W, M.H * i / 4]]) pts.push(pdfToGeo(M, x, y));
+  const la = pts.map(p => p[0]), lo = pts.map(p => p[1]), s = Math.min(...la), n = Math.max(...la), w = Math.min(...lo), e = Math.max(...lo);
+  if (![s, n, w, e].every(isFinite) || s < 30 || n > 75 || w < -30 || e > 45) throw new Error('Calage incohérent : la page ne tombe pas en Europe.');
+  const mpp = 1 / Math.hypot(M.a[0], M.a[1]), span = Math.max(e - w, 1e-6);
+  const minzoom = Math.max(0, Math.min(12, Math.floor(Math.log2(360 / span)) - 1)); let mz = 18;
+  for (let z = minzoom + 1; z <= 18; z++) if (outM(z, (s + n) / 2) <= mpp / 6) { mz = z; break; }   // 6 px par point PDF au maximum
+  const pad = span * 0.01;
+  return { bounds: [w - pad, s - pad, e + pad, n + pad], minzoom, maxzoom: Math.max(mz, minzoom + 1), tileSize: 512 };
+}
+
+const plug = n => (window.Capacitor && Capacitor.registerPlugin && Capacitor.getPlatform() !== 'web') ? Capacitor.registerPlugin(n) : null;
+const pt = (lon, lat) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [lon, lat] } });
+const fc = f => ({ type: 'FeatureCollection', features: f });
+function circleRing(lat, lon, meters) {   // anneau [lon, lat] d'un cercle
+  const c = []; for (let i = 0; i <= 48; i++) { const p = destPoint(lat, lon, i * 7.5, Math.max(meters, 5) / 1852); c.push([p[1], p[0]]); }
+  return c;
+}
+function circlePoly(lat, lon, meters) {   // cercle de précision GPS
+  return fc([{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [circleRing(lat, lon, meters)] } }]);
+}
+
+// ---- Icônes Material (24 px) ----
+const ICONS = {
+  map: 'M20.5 3l-.16.03L15 5.1 9 3 3.36 4.9c-.21.07-.36.25-.36.48V20.5c0 .28.22.5.5.5l.16-.03L9 18.9l6 2.1 5.64-1.9c.21-.07.36-.25.36-.48V3.5c0-.28-.22-.5-.5-.5zM15 19l-6-2.11V5l6 2.11V19z',
+  flight: 'M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z',
+  layers: 'M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z',
+  settings: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
+  my_location: 'M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z',
+  add: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z', remove: 'M19 13H5v-2h14v2z',
+  north: 'M5 9l1.41 1.41L11 5.83V22h2V5.83l4.59 4.59L19 9l-7-7-7 7z', navigation: 'M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z',
+  refresh: 'M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
+  close: 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+  check: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+  warning: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z',
+  upload: 'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11zM8 15.01l1.41 1.41L11 14.84V19h2v-4.16l1.59 1.59L16 15.01 12.01 11 8 15.01z',
+  pdf: 'M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z'
+};
+const svgIcon = n => `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
+const initIcons = () => document.querySelectorAll('i[data-i]').forEach(e => { e.innerHTML = svgIcon(e.dataset.i); });
+initIcons();
