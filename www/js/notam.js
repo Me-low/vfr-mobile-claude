@@ -20,7 +20,7 @@ const NOTAM = (() => {
 
   // ---- SOFIA ----
   async function fetchPib(route, start, duree, flLower, flUpper, couloir, rayon) {
-    const NS = plug('NetSession'); if (!NS) throw new Error('Disponible uniquement dans l’appli Android.');
+    const NS = plug('NetSession'); if (!NS) throw new Error('module réseau natif indisponible (voir Réglages > Diagnostic)');
     const p2 = n => String(n).padStart(2, '0'), iso = start.toISOString().slice(0, 19) + 'Z';
     const uuid = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
     const form = [[':operation', 'postNarrowRoutePibRequest'], ['operation', 'postNarrowRoutePibRequest'], ['valid_from', iso], ['duration', String(duree).padStart(4, '0')], ['traffic', 'V'],

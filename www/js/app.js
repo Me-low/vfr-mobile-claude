@@ -150,10 +150,10 @@ async function startGps() {
     if (Geolocation) {
       let p = await Geolocation.checkPermissions();
       if (p.location !== 'granted') p = await Geolocation.requestPermissions({ permissions: ['location'] });
-      if (p.location !== 'granted') { gpsSt('GPS refusé : autorise la localisation dans les réglages Android'); return; }
+      if (p.location !== 'granted') { gpsSt('GPS refusé : Réglages Android > Applications > VFR Prévol > Autorisations > Position', 'err'); return; }
       gpsSt('GPS : recherche du signal…');
       await Geolocation.watchPosition({ enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }, (pos, err) => { if (err) gpsSt('GPS : ' + (err.message || err)); else onGps(pos); });
-    } else if (navigator.geolocation) navigator.geolocation.watchPosition(onGps, e => gpsSt('GPS : ' + e.message), { enableHighAccuracy: true });
+    } else if (navigator.geolocation) navigator.geolocation.watchPosition(onGps, e => gpsSt('GPS refusé : module de localisation natif absent (voir Réglages > Diagnostic)', 'err'), { enableHighAccuracy: true });
   } catch (e) { gpsSt('GPS : ' + (e.message || e)); }
 }
 function startSensors() {
@@ -269,3 +269,14 @@ if (AppPlug) AppPlug.addListener('backButton', () => {   // retour : ferme le ca
   if (cur && cur.dataset.t !== 'map') return document.querySelector('.tab[data-t="map"]').click();
   if (AppPlug.minimizeApp) AppPlug.minimizeApp();
 });
+
+// ---------- Diagnostic (Réglages) : ce que l'appli voit du côté natif ----------
+function renderDiag() {
+  const C = window.Capacitor, L = [];
+  L.push('Moteur Capacitor : ' + (C ? 'présent' : 'ABSENT') + (C && C.getPlatform ? ' · plateforme ' + C.getPlatform() : ''));
+  L.push('Mode natif : ' + (isNative() ? 'oui' : 'NON'));
+  for (const p of ['Geolocation', 'PdfMap', 'NetSession', 'Insets', 'Baro', 'App']) L.push(`${pluginAvailable(p) ? '✓' : '✗'} ${p}${pluginAvailable(p) ? '' : ' (non installé dans l’APK)'}`);
+  L.push('Écran allumé : ' + (navigator.wakeLock ? 'pris en charge' : 'non pris en charge'));
+  $('diag').textContent = L.join('\n');
+}
+renderDiag(); setTimeout(renderDiag, 1500);

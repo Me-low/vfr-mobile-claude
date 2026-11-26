@@ -17,7 +17,7 @@
     <section id="maprot" class="screen">
       <div id="map"></div>
       <div id="gpsst" data-s="warn">GPS : …</div>
-      <div id="hint" hidden>Aucune carte.<br>Va dans <b>Cartes</b> pour importer un PDF.</div>
+      <div id="hint" hidden><div>Aucune carte.<br>Va dans <b>Cartes</b> pour importer un PDF.</div></div>
       <div id="maphud">
         <div id="tele">
           <div class="m"><small>GS kt</small><b id="t-gs">--</b></div><div class="m"><small>CAP</small><b id="t-hdg">---</b></div>
@@ -102,6 +102,7 @@
         <label class="tf"><span>Seuil boussole → route GPS (kt)</span><input id="in-gsmin" type="number" inputmode="numeric" value="20"></label>
         <div class="sup">Sous ce seuil, la carte suit la boussole ; au-dessus, la route sol GPS.</div>
       </div>
+      <div class="card"><div class="title">Diagnostic</div><pre id="diag" class="sup" style="white-space:pre-wrap;margin:6px 0 0;font:12px/18px ui-monospace,monospace"></pre></div>
       <div class="card"><div class="title">À propos</div>
         <div class="sup">VFR Prévol · aide à la préparation et à la navigation. Elle ne remplace ni les cartes, ni les NOTAM, ni les documents officiels en vigueur.</div></div>
     </section>
@@ -118,5 +119,5 @@
     <div id="c-list"></div><div id="c-info" class="sup"></div>
   </div>
 </div>
-<script src="lib/maplibre-gl.js"></script><script src="js/geodesy.js"></script><script src="js/theme.js"></script><script src="js/sensors.js"></script><script src="js/airac-db.js"></script><script src="js/wmm.js"></script><script src="js/notam.js"></script><script src="js/maps.js"></script><script src="js/app.js"></script><script src="js/briefing.js"></script>
+<script src="lib/capacitor.js"></script><script src="lib/maplibre-gl.js"></script><script src="js/geodesy.js"></script><script src="js/theme.js"></script><script src="js/sensors.js"></script><script src="js/airac-db.js"></script><script src="js/wmm.js"></script><script src="js/notam.js"></script><script src="js/maps.js"></script><script src="js/app.js"></script><script src="js/briefing.js"></script>
 </body></html>

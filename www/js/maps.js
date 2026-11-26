@@ -42,7 +42,7 @@ if (PdfMap && typeof maplibregl !== 'undefined') {
 // ---- liste des cartes ----
 function renderMaps() {
   const box = $('maps-list');
-  if (!PdfMap) { box.innerHTML = '<p class="empty">Import disponible uniquement dans l’appli Android.</p>'; return; }
+  if (!PdfMap) { box.innerHTML = '<p class="empty">Le module natif d’import n’est pas chargé. Ouvre Réglages > Diagnostic pour voir ce qui manque.</p>'; return; }
   const vacOp = Math.round((Maps.st.vacOpacity ?? 0.85) * 100);
   box.innerHTML = Maps.st.items.map(it => { const vac = it.kind === 'vac', on = vac ? it.id === Maps.st.vac : it.id === Maps.st.active;
     return `<div class="card mapitem ${on ? 'act' : ''}">
@@ -76,6 +76,7 @@ $('maps-list').onclick = async e => {
   } catch (err) { if (!/annul/i.test(err.message || '')) alert(err.message || err); }
 };
 async function importPdf(kind) {
+  if (!PdfMap) return alert('Le module natif d’import n’est pas chargé. Ouvre Réglages > Diagnostic pour voir ce qui manque.');
   try {
     const r = await PdfMap.pick({ type: 'pdf' });
     const it = { id: r.id, name: r.name.replace(/\.pdf$/i, ''), W: r.W, H: r.H, pts: [], model: null, kind };
