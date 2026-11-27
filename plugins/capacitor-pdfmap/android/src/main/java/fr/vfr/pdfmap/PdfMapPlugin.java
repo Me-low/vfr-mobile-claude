@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import androidx.activity.result.ActivityResult;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -24,6 +25,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,7 +36,7 @@ import org.json.JSONArray;
 /** Import d'un PDF de carte + rendu de tuiles Web Mercator à la demande, avec cache disque. */
 @CapacitorPlugin(name = "PdfMap")
 public class PdfMapPlugin extends Plugin {
-    private static class Doc { ParcelFileDescriptor pfd; PdfRenderer r; PdfRenderer.Page page; double W, H; }
+    private static class Doc { ParcelFileDescriptor pfd; PdfRenderer r; PdfRenderer.Page page; double W, H; int pages, cur = -1; }
 
     private final Map<String, Doc> docs = new HashMap<>();
     private final Object lock = new Object();
@@ -47,17 +50,27 @@ public class PdfMapPlugin extends Plugin {
         d = new Doc();
         d.pfd = ParcelFileDescriptor.open(new File(mapDir(id), "map.pdf"), ParcelFileDescriptor.MODE_READ_ONLY);
         d.r = new PdfRenderer(d.pfd);
-        d.page = d.r.openPage(0);
-        d.W = d.page.getWidth();
-        d.H = d.page.getHeight();
+        d.pages = d.r.getPageCount();
+        selectPage(d, 0);
         docs.put(id, d);
         return d;
+    }
+
+    /** PdfRenderer n'autorise qu'une page ouverte à la fois : on ferme l'ancienne avant d'ouvrir la nouvelle. */
+    private void selectPage(Doc d, int idx) {
+        idx = Math.max(0, Math.min(idx, d.pages - 1));
+        if (d.cur == idx && d.page != null) return;
+        if (d.page != null) d.page.close();
+        d.page = d.r.openPage(idx);
+        d.cur = idx;
+        d.W = d.page.getWidth();
+        d.H = d.page.getHeight();
     }
 
     private void closeDoc(String id) {
         Doc d = docs.remove(id);
         if (d == null) return;
-        try { d.page.close(); d.r.close(); d.pfd.close(); } catch (Exception ignored) { }
+        try { if (d.page != null) d.page.close(); d.r.close(); d.pfd.close(); } catch (Exception ignored) { }
     }
 
     private static void deleteRec(File f) {
@@ -131,6 +144,7 @@ public class PdfMapPlugin extends Plugin {
         try {
             synchronized (lock) {
                 Doc d = open(call.getString("id"));
+                selectPage(d, call.getInt("page", 0));
                 int maxPx = call.getInt("maxPx", 2600);
                 double sc = maxPx / Math.max(d.W, d.H);
                 int w = (int) Math.ceil(d.W * sc), h = (int) Math.ceil(d.H * sc);
@@ -144,6 +158,9 @@ public class PdfMapPlugin extends Plugin {
                 bm.recycle();
                 JSObject o = new JSObject();
                 o.put("data", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));
+                o.put("W", d.W);
+                o.put("H", d.H);
+                o.put("pages", d.pages);
                 call.resolve(o);
             }
         } catch (Exception e) {
@@ -162,7 +179,8 @@ public class PdfMapPlugin extends Plugin {
         try {
             String id = call.getString("id");
             int z = call.getInt("z"), x = call.getInt("x"), y = call.getInt("y");
-            File f = new File(tileDir(id), z + "/" + x + "/" + y + ".webp");
+            int pg = call.getInt("page", 0);
+            File f = new File(tileDir(id), "p" + pg + "/" + z + "/" + x + "/" + y + ".webp");
             if (f.exists()) {
                 byte[] bytes = new byte[(int) f.length()];
                 try (FileInputStream in = new FileInputStream(f)) { in.read(bytes); }
@@ -173,6 +191,7 @@ public class PdfMapPlugin extends Plugin {
             JSONArray a = mo.getJSONArray("a"), b = mo.getJSONArray("b");
             synchronized (lock) {
                 Doc d = open(id);
+                selectPage(d, pg);
                 TileWarp w = new TileWarp(mo.getDouble("n"), mo.getDouble("phi_ref"),
                         a.getDouble(0), a.getDouble(1), b.getDouble(0), b.getDouble(1), d.W, d.H);
                 if (!w.mesh(z, x, y)) { call.resolve(new JSObject()); return; }   // tuile hors carte
@@ -200,6 +219,63 @@ public class PdfMapPlugin extends Plugin {
             }
         } catch (Exception e) {
             call.reject("Tuile impossible : " + e.getMessage());
+        }
+    }
+
+    /** Télécharge un PDF (essaie plusieurs adresses), le garde sur le téléphone et l'ouvre. Hors ligne : réutilise la copie locale. */
+    @PluginMethod
+    public void download(PluginCall call) {
+        try {
+            String id = call.getString("id");
+            File dir = mapDir(id), pdf = new File(dir, "map.pdf");
+            boolean cached = pdf.exists() && pdf.length() > 2000;
+            String used = "";
+            if (!cached) {
+                JSArray urls = call.getArray("urls");
+                if (urls == null || urls.length() == 0) { call.reject("urls manquant"); return; }
+                StringBuilder tried = new StringBuilder();
+                byte[] data = null;
+                for (int i = 0; i < urls.length() && data == null; i++) {
+                    String u = urls.getString(i);
+                    try {
+                        for (int hop = 0; hop < 5; hop++) {
+                            HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+                            c.setInstanceFollowRedirects(false);
+                            c.setConnectTimeout(12000);
+                            c.setReadTimeout(25000);
+                            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+                            int st = c.getResponseCode();
+                            if (st >= 300 && st < 400 && c.getHeaderField("Location") != null) { u = new URL(new URL(u), c.getHeaderField("Location")).toString(); c.disconnect(); continue; }
+                            if (st != 200) { tried.append(st).append(' '); c.disconnect(); break; }
+                            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                            try (InputStream in = c.getInputStream()) { byte[] b = new byte[32768]; int n; while ((n = in.read(b)) > 0) bo.write(b, 0, n); }
+                            c.disconnect();
+                            byte[] bytes = bo.toByteArray();
+                            if (bytes.length > 2000 && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F') { data = bytes; used = urls.getString(i); }
+                            else tried.append("pas-un-pdf ");
+                            break;
+                        }
+                    } catch (Exception e) { tried.append("erreur-réseau "); }
+                }
+                if (data == null) { call.reject("Téléchargement impossible (" + tried.toString().trim() + ")"); return; }
+                dir.mkdirs();
+                File tmp = new File(dir, "map.pdf.tmp");
+                try (FileOutputStream fo = new FileOutputStream(tmp)) { fo.write(data); }
+                if (!tmp.renameTo(pdf)) { call.reject("Écriture du PDF impossible"); return; }
+                deleteRec(tileDir(id));
+            }
+            Doc d;
+            synchronized (lock) { closeDoc(id); d = open(id); }
+            JSObject o = new JSObject();
+            o.put("id", id);
+            o.put("cached", cached);
+            o.put("url", used);
+            o.put("pages", d.pages);
+            o.put("W", d.W);
+            o.put("H", d.H);
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("Téléchargement : " + e.getMessage());
         }
     }
 

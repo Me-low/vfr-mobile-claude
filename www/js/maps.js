@@ -34,7 +34,7 @@ if (PdfMap && typeof maplibregl !== 'undefined') {
   maplibregl.addProtocol('pdfmap', async p => {
     const m = p.url.match(/pdfmap:\/\/([\w-]+)\/(\d+)\/(\d+)\/(\d+)/), it = m && Maps.st.items.find(i => i.id === m[1]);
     if (!m || !it || !it.model) return { data: EMPTY_TILE };
-    try { const r = await PdfMap.tile({ id: it.id, z: +m[2], x: +m[3], y: +m[4], model: it.model }); return { data: r.data ? b64buf(r.data) : EMPTY_TILE }; }
+    try { const r = await PdfMap.tile({ id: it.file || it.id, page: it.page || 0, z: +m[2], x: +m[3], y: +m[4], model: it.model }); return { data: r.data ? b64buf(r.data) : EMPTY_TILE }; }
     catch { return { data: EMPTY_TILE }; }
   });
 }
@@ -67,10 +67,11 @@ $('maps-list').onclick = async e => {
     else if (b.dataset.a === 'json') {
       const r = await PdfMap.pick({ type: 'json' }), pts = JSON.parse(r.text);
       it.pts = pts.map(p => ({ x: +p.x, y: +p.y, lat: +p.lat, lon: +p.lon })); it.model = buildModel(it.pts, it.W, it.H);
-      await PdfMap.clear({ id: it.id }); await activate(it, true);
+      await PdfMap.clear({ id: it.file || it.id }); await activate(it, true);
     } else if (b.dataset.a === 'del') {
       if (!confirm('Supprimer « ' + it.name + ' » ?')) return;
-      await PdfMap.remove({ id: it.id }); Maps.st.items = Maps.st.items.filter(i => i !== it);
+      const fid = it.file || it.id; Maps.st.items = Maps.st.items.filter(i => i !== it);
+      if (!Maps.st.items.some(i => (i.file || i.id) === fid)) await PdfMap.remove({ id: fid });
       if (Maps.st.active === it.id) Maps.st.active = null; if (Maps.st.vac === it.id) Maps.st.vac = null; Maps.save(); renderMaps(); if (window.loadActiveMap) await loadActiveMap(); if (window.loadVac) loadVac();
     }
   } catch (err) { if (!/annul/i.test(err.message || '')) alert(err.message || err); }
@@ -90,9 +91,10 @@ $('btn-import-vac').onclick = () => importPdf('vac');
 const CK = 1e-6, CM0 = 0.5;   // la page est posée dans le plan Mercator : 1 point PDF = 1e-6
 let cmap = null, cit = null, cpts = [], cmarks = [];
 const pdfLL = (x, y) => new maplibregl.MercatorCoordinate(CM0 + x * CK, CM0 + y * CK, 0).toLngLat();
-async function calibrate(it) {
-  cit = it; cpts = (it.pts || []).slice(); $('calib').hidden = false; $('c-info').textContent = 'Chargement de la carte…';
-  const r = await PdfMap.preview({ id: it.id, maxPx: 2600 });
+async function calibrate(it, hint) {
+  cit = it; if (hint) $('c-pos').value = hint; cpts = (it.pts || []).slice(); $('calib').hidden = false; $('c-info').textContent = 'Chargement de la carte…';
+  const r = await PdfMap.preview({ id: it.file || it.id, page: it.page || 0, maxPx: 2600 });
+  if (r.W) { it.W = r.W; it.H = r.H; }
   const tl = pdfLL(0, 0), tr = pdfLL(it.W, 0), br = pdfLL(it.W, it.H), bl = pdfLL(0, it.H);
   if (cmap) cmap.remove();
   cmap = new maplibregl.Map({ container: 'cmap', attributionControl: false, maxZoom: 22, dragRotate: false, fadeDuration: 0,
@@ -121,7 +123,7 @@ $('c-cancel').onclick = () => { $('calib').hidden = true; if (cmap) { cmap.remov
 $('c-ok').onclick = async () => {
   try { cit.pts = cpts; cit.model = buildModel(cpts, cit.W, cit.H); modelMeta(cit.model); }
   catch (e) { $('c-info').textContent = e.message; return; }
-  await PdfMap.clear({ id: cit.id }); $('c-cancel').onclick(); await activate(cit, true);
+  await PdfMap.clear({ id: cit.file || cit.id }); Maps.save(); $('c-cancel').onclick(); await activate(cit, true);
   document.querySelector('.tab[data-t="map"]').click();
 };
 renderMaps();

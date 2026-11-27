@@ -76,7 +76,7 @@ function initMap() {
   map.touchZoomRotate.disableRotation();
   map.on('load', () => {
     for (const id of ['airports', 'bzones', 'bpts', 'acc', 'trail', 'ahead', 'aheadpts', 'route', 'routepts']) map.addSource(id, { type: 'geojson', data: EMPTY });
-    map.addLayer({ id: 'airports', type: 'circle', source: 'airports', paint: { 'circle-radius': 7, 'circle-color': '#facc15', 'circle-opacity': .12, 'circle-stroke-color': '#facc15', 'circle-stroke-width': 1, 'circle-stroke-opacity': .7 } });
+    map.addLayer({ id: 'airports', type: 'circle', source: 'airports', paint: { 'circle-radius': 12, 'circle-color': '#facc15', 'circle-opacity': .1, 'circle-stroke-color': '#facc15', 'circle-stroke-width': 1, 'circle-stroke-opacity': .7 } });
     const zc = ['match', ['get', 'status'], 'ACTIVE', '#e53935', 'PLANIFIEE', '#fb8c00', '#fdd835'];
     map.addLayer({ id: 'bzones-fill', type: 'fill', source: 'bzones', paint: { 'fill-color': zc, 'fill-opacity': 0.26 } }, 'airports');
     map.addLayer({ id: 'bzones-line', type: 'line', source: 'bzones', paint: { 'line-color': zc, 'line-width': 2.5 } }, 'airports');
@@ -90,8 +90,8 @@ function initMap() {
     map.addLayer({ id: 'ahead-case', type: 'line', source: 'ahead', paint: { 'line-color': '#000', 'line-width': 7, 'line-opacity': .55 } });
     map.addLayer({ id: 'ahead', type: 'line', source: 'ahead', paint: { 'line-color': '#22d3ee', 'line-width': 3.5 } });
     map.addLayer({ id: 'aheadpts', type: 'circle', source: 'aheadpts', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#0891b2', 'circle-stroke-width': 2 } });
-    map.on('click', 'airports', e => { const f = e.features[0].properties;
-      new maplibregl.Popup({ closeButton: false }).setLngLat(e.lngLat).setHTML(`<b>${f.icao}</b> ${f.name}<br>${f.elev || '?'} ft`).addTo(map); });
+    map.on('click', 'airports', e => { Aero.open(e.features[0].properties.icao); });   // fiche terrain : météo + VAC
+    map.on('moveend', () => Aero.prefetchSoon()); Aero.prefetchSoon();
     const el = document.createElement('div');
     el.innerHTML = '<svg viewBox="-14 -14 28 28" width="48" height="48"><circle r="13" fill="#2563eb" fill-opacity=".25"/><path d="M0-12 L9 10 L0 6 L-9 10Z" fill="#2563eb" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>';
     me = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' });
@@ -121,7 +121,7 @@ function frame(t) {
   if (!fix) return;
   const moving = fix.gs >= 5 && fix.trk != null;
   let pos = [fix.lat, fix.lon];
-  if (moving) pos = destPoint(fix.lat, fix.lon, fix.trk, fix.gs / 3600 * Math.min(2.5, (t - fix.t) / 1000));
+  if (moving) pos = destPoint(fix.lat, fix.lon, fix.trk, fix.gs / 3600 * Math.max(0, Math.min(2.5, (t - fix.t) / 1000)));
   shownPos = pos; const ll = [pos[1], pos[0]];
   me.setLngLat(ll).setRotation(S.hdgTrue != null ? S.hdgTrue : (moving ? fix.trk : 0)); if (!me._map) me.addTo(map);
   if (t - lastVec > 100) { lastVec = t; vector(pos, moving ? fix.trk : S.hdgTrue, moving ? fix.gs : 0); }
@@ -264,7 +264,9 @@ $('sw-awake').onchange = e => { localStorage.setItem('vfr.awake', e.target.check
 document.addEventListener('visibilitychange', keepAwake); keepAwake();
 const AppPlug = plug('App');
 if (AppPlug) AppPlug.addListener('backButton', () => {   // retour : ferme le calage, revient à la carte, puis met en arrière-plan (jamais de fermeture accidentelle en vol)
+  if (Vac.isOpen()) return Vac.close();
   if (!$('calib').hidden) return $('c-cancel').onclick();
+  if (Aero.isOpen()) return Aero.close();
   const cur = document.querySelector('.tab.on');
   if (cur && cur.dataset.t !== 'map') return document.querySelector('.tab[data-t="map"]').click();
   if (AppPlug.minimizeApp) AppPlug.minimizeApp();

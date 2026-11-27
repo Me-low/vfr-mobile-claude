@@ -109,6 +109,19 @@
   </main>
 </div>
 
+<div id="scrim" hidden></div>
+<div id="adsheet" class="sheet modal" hidden>
+  <div class="grab"></div>
+  <div class="adhead"><div><div class="title" id="ad-title"></div><div class="sup" id="ad-sub"></div></div><button id="ad-close" class="icon-btn" aria-label="Fermer"><i data-i="close"></i></button></div>
+  <div id="ad-body"></div>
+  <div class="adactions"><button id="ad-vac" class="btn filled"><i data-i="layers"></i>VAC</button><button id="ad-route" class="btn tonal"><i data-i="add"></i>Route</button><button id="ad-qnh" class="btn text">Utiliser le QNH</button></div>
+</div>
+<div id="vacview" hidden>
+  <header class="appbar small"><button id="vac-close" class="icon-btn" aria-label="Fermer"><i data-i="close"></i></button><h1 id="vac-title">VAC</h1><button id="vac-overlay" class="btn tonal">Superposer</button></header>
+  <div id="vmap"></div>
+  <div id="vac-bar"><div id="vac-status" class="sup"></div><div id="vac-pages"></div></div>
+</div>
+<div id="snack" hidden></div>
 <div id="calib" hidden>
   <header class="appbar small"><button id="c-cancel" class="icon-btn" aria-label="Fermer"><i data-i="close"></i></button><h1>Caler la carte</h1><button id="c-ok" class="btn filled">Terminer</button></header>
   <div id="cwrap"><div id="cmap"></div><div id="reticle"></div></div>
@@ -119,5 +132,5 @@
     <div id="c-list"></div><div id="c-info" class="sup"></div>
   </div>
 </div>
-<script src="lib/capacitor.js"></script><script src="lib/maplibre-gl.js"></script><script src="js/geodesy.js"></script><script src="js/theme.js"></script><script src="js/sensors.js"></script><script src="js/airac-db.js"></script><script src="js/wmm.js"></script><script src="js/notam.js"></script><script src="js/maps.js"></script><script src="js/app.js"></script><script src="js/briefing.js"></script>
+<script src="lib/capacitor.js"></script><script src="lib/maplibre-gl.js"></script><script src="js/geodesy.js"></script><script src="js/theme.js"></script><script src="js/sensors.js"></script><script src="js/airac-db.js"></script><script src="js/wmm.js"></script><script src="js/notam.js"></script><script src="js/maps.js"></script><script src="js/aero.js"></script><script src="js/app.js"></script><script src="js/briefing.js"></script>
 </body></html>
