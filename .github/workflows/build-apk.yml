@@ -27,6 +27,23 @@ jobs:
         run: |
           if [ ! -d android ]; then npx cap add android; fi
 
+      - name: Ajouter les permissions de localisation au manifeste Android
+        run: |
+          python3 - <<'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          add = ''
+          for perm in ('ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION'):
+              if 'android.permission.' + perm not in s:
+                  add += '    <uses-permission android:name="android.permission.' + perm + '" />\n'
+          if 'android.hardware.location.gps' not in s:
+              add += '    <uses-feature android:name="android.hardware.location.gps" android:required="false" />\n'
+          if add:
+              s = s.replace('</manifest>', add + '</manifest>')
+              open(p, 'w', encoding='utf-8').write(s)
+          print('Manifeste :', 'permissions ajoutées' if add else 'déjà complet')
+          PY
+
       - name: Synchroniser Capacitor
         run: npx cap sync android
 
