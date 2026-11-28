@@ -2,6 +2,8 @@ package fr.vfr.insets;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
 import android.view.View;
@@ -100,5 +102,25 @@ public class InsetsPlugin extends Plugin {
                 call.reject("Barres : " + e.getMessage());
             }
         });
+    }
+
+    /** Diagnostic : la permission de position est-elle déclarée dans l'APK, et accordée ? */
+    @PluginMethod
+    public void perms(PluginCall call) {
+        try {
+            Context c = getContext();
+            PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), PackageManager.GET_PERMISSIONS);
+            boolean declared = false;
+            if (pi.requestedPermissions != null) {
+                for (String p : pi.requestedPermissions) if ("android.permission.ACCESS_FINE_LOCATION".equals(p)) declared = true;
+            }
+            boolean granted = c.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED;
+            JSObject o = new JSObject();
+            o.put("declared", declared);
+            o.put("granted", granted);
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("Permissions : " + e.getMessage());
+        }
     }
 }

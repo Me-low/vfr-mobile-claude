@@ -130,7 +130,8 @@ function frame(t) {
 }
 
 // ---------- Capteurs ----------
-const gpsSt = (t, s) => { $('gpsst').textContent = t; $('gpsst').dataset.s = s || (/refus|impossible|Error|erreur/i.test(t) ? 'err' : 'warn'); };
+const gpsFix = t => /Missing the following permissions/i.test(t) ? 'Permissions de localisation absentes de l’APK : mets à jour tout le dépôt (dossier plugins/ et .github/), puis réinstalle l’appli' : t;
+const gpsSt = (t, s) => { t = gpsFix(t); $('gpsst').textContent = t; $('gpsst').dataset.s = s || (/refus|impossible|Error|erreur|absentes/i.test(t) ? 'err' : 'warn'); };
 function onGps(p) {
   if (!p) return; const c = p.coords;
   S.lat = c.latitude; S.lon = c.longitude; S.gs = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null;
@@ -280,5 +281,7 @@ function renderDiag() {
   for (const p of ['Geolocation', 'PdfMap', 'NetSession', 'Insets', 'Baro', 'App']) L.push(`${pluginAvailable(p) ? '✓' : '✗'} ${p}${pluginAvailable(p) ? '' : ' (non installé dans l’APK)'}`);
   L.push('Écran allumé : ' + (navigator.wakeLock ? 'pris en charge' : 'non pris en charge'));
   $('diag').textContent = L.join('\n');
+  const I = plug('Insets');
+  if (I && I.perms) I.perms().then(r => { $('diag').textContent = L.join('\n') + `\nPermission de position : ${r.declared ? 'déclarée' : 'ABSENTE de l’APK (mets à jour tout le dépôt, y compris plugins/)'}${r.declared ? ' · ' + (r.granted ? 'accordée' : 'pas encore accordée') : ''}`; }).catch(() => { });
 }
 renderDiag(); setTimeout(renderDiag, 1500);
