@@ -141,3 +141,14 @@ input[type=range]{width:100%;accent-color:var(--md-primary);margin:8px 0 0}
 .thumb.on{border-color:var(--md-primary)}.thumb img{width:100%;height:100%;object-fit:cover;display:block}.thumb span{position:absolute;left:4px;bottom:2px;font:500 11px/14px Roboto,sans-serif;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:0 5px}
 #snack{position:fixed;left:16px;right:16px;bottom:calc(104px + var(--sab,env(safe-area-inset-bottom,0px)));z-index:1200;padding:14px 16px;border-radius:12px;background:var(--md-on-surface);color:var(--md-surface);font:400 14px/20px Roboto,system-ui,sans-serif;box-shadow:var(--elev)}#snack[hidden]{display:none}
 @media (orientation:landscape){#snack{left:calc(96px + var(--sal,0px));bottom:16px}}
+
+/* Vent auto, carburant, guidage, pistes, fréquences */
+.row3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.fuel{margin-top:10px;padding:10px 12px;border-radius:12px;font:400 14px/20px Roboto,system-ui,sans-serif}
+.fuel.ok{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}.fuel.bad{background:var(--crit);color:var(--crit-on)}
+.navrow{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--md-outline-variant);padding-top:8px}
+.navrow[hidden]{display:none}#navtxt{display:flex;flex-wrap:wrap;gap:2px 14px;font:500 14px/20px Roboto,system-ui,sans-serif}.navbtn{display:flex;flex:none}
+.rw{margin:8px 0;font:400 14px/20px Roboto,system-ui,sans-serif}.fch{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.fchip{display:inline-flex;flex-direction:column;min-width:78px;padding:6px 12px;border:1px solid var(--md-outline);border-radius:8px;font:500 15px/20px Roboto,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.fchip small{font:500 11px/14px Roboto,system-ui,sans-serif;color:var(--md-on-surface-variant);letter-spacing:.5px}
+
+.thumb.geo::after{content:'✓';position:absolute;right:4px;top:4px;width:18px;height:18px;border-radius:9px;background:#2e7d32;color:#fff;font:700 12px/18px Roboto,sans-serif;text-align:center}

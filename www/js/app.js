@@ -75,8 +75,8 @@ function initMap() {
     style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#0f172a' } }] } });
   map.touchZoomRotate.disableRotation();
   map.on('load', () => {
-    for (const id of ['airports', 'bzones', 'bpts', 'acc', 'trail', 'ahead', 'aheadpts', 'route', 'routepts']) map.addSource(id, { type: 'geojson', data: EMPTY });
-    map.addLayer({ id: 'airports', type: 'circle', source: 'airports', paint: { 'circle-radius': 12, 'circle-color': '#facc15', 'circle-opacity': .1, 'circle-stroke-color': '#facc15', 'circle-stroke-width': 1, 'circle-stroke-opacity': .7 } });
+    for (const id of ['airports', 'bzones', 'bpts', 'navline', 'acc', 'trail', 'ahead', 'aheadpts', 'route', 'routepts']) map.addSource(id, { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'airports', type: 'circle', source: 'airports', paint: { 'circle-radius': 12, 'circle-color': ['match', ['get', 'cat'], 'VFR', '#2e7d32', 'MVFR', '#1565c0', 'IFR', '#c62828', 'LIFR', '#ad1457', '#facc15'], 'circle-opacity': ['match', ['get', 'cat'], '', .1, .3], 'circle-stroke-color': ['match', ['get', 'cat'], 'VFR', '#2e7d32', 'MVFR', '#1565c0', 'IFR', '#c62828', 'LIFR', '#ad1457', '#facc15'], 'circle-stroke-width': 2, 'circle-stroke-opacity': .85 } });
     const zc = ['match', ['get', 'status'], 'ACTIVE', '#e53935', 'PLANIFIEE', '#fb8c00', '#fdd835'];
     map.addLayer({ id: 'bzones-fill', type: 'fill', source: 'bzones', paint: { 'fill-color': zc, 'fill-opacity': 0.26 } }, 'airports');
     map.addLayer({ id: 'bzones-line', type: 'line', source: 'bzones', paint: { 'line-color': zc, 'line-width': 2.5 } }, 'airports');
@@ -87,11 +87,12 @@ function initMap() {
     map.addLayer({ id: 'trail', type: 'line', source: 'trail', paint: { 'line-color': '#22d3ee', 'line-width': 2 } });
     map.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': '#e11d48', 'line-width': 3.5 } });
     map.addLayer({ id: 'routepts', type: 'circle', source: 'routepts', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#e11d48', 'circle-stroke-width': 2 } });
+    map.addLayer({ id: 'navline', type: 'line', source: 'navline', paint: { 'line-color': '#d500f9', 'line-width': 3.5, 'line-dasharray': [3, 2] } });
     map.addLayer({ id: 'ahead-case', type: 'line', source: 'ahead', paint: { 'line-color': '#000', 'line-width': 7, 'line-opacity': .55 } });
     map.addLayer({ id: 'ahead', type: 'line', source: 'ahead', paint: { 'line-color': '#22d3ee', 'line-width': 3.5 } });
     map.addLayer({ id: 'aheadpts', type: 'circle', source: 'aheadpts', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#0891b2', 'circle-stroke-width': 2 } });
     map.on('click', 'airports', e => { Aero.open(e.features[0].properties.icao); });   // fiche terrain : météo + VAC
-    map.on('moveend', () => Aero.prefetchSoon()); Aero.prefetchSoon();
+    map.on('moveend', e => { if (e.originalEvent || !follow) Aero.prefetchSoon(); }); Aero.prefetchSoon();   // pas à chaque recentrage automatique
     const el = document.createElement('div');
     el.innerHTML = '<svg viewBox="-14 -14 28 28" width="48" height="48"><circle r="13" fill="#2563eb" fill-opacity=".25"/><path d="M0-12 L9 10 L0 6 L-9 10Z" fill="#2563eb" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>';
     me = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' });
@@ -103,11 +104,11 @@ function drawAirports() {
   if (!map || !meta || !map.getSource('airports') || !AirDB.ready()) return;
   const [w, s, e, n] = meta.bounds;
   geo('airports', { type: 'FeatureCollection', features: AirDB.list().filter(a => a[3] >= w && a[3] <= e && a[2] >= s && a[2] <= n).map(a =>
-    ({ type: 'Feature', properties: { icao: a[0], name: a[1], elev: a[4] }, geometry: { type: 'Point', coordinates: [a[3], a[2]] } })) });
+    ({ type: 'Feature', properties: { icao: a[0], name: a[1], elev: a[4], cat: Aero.catOf(a[0]) || '' }, geometry: { type: 'Point', coordinates: [a[3], a[2]] } })) });
 }
 
 // Boucle d'affichage 60 Hz : position extrapolée entre deux fixes GPS + cap lissé (comme les apps de navigation)
-let lastT = 0, lastVec = 0;
+let lastT = 0, lastVec = 0, lastCam = null, lastPre = 0;
 function vector(pos, dir, gs) {   // route projetée : 10 min de vol (2 NM mini), repères toutes les 2 min
   if (dir == null) { geo('ahead', EMPTY); geo('aheadpts', EMPTY); return; }
   const end = destPoint(pos[0], pos[1], dir, gs >= 5 ? Math.max(2, gs / 6) : 2), ticks = [];
@@ -125,8 +126,14 @@ function frame(t) {
   shownPos = pos; const ll = [pos[1], pos[0]];
   me.setLngLat(ll).setRotation(S.hdgTrue != null ? S.hdgTrue : (moving ? fix.trk : 0)); if (!me._map) me.addTo(map);
   if (t - lastVec > 100) { lastVec = t; vector(pos, moving ? fix.trk : S.hdgTrue, moving ? fix.gs : 0); }
-  if (follow) map.jumpTo({ center: ll, bearing: trackUp && S.hdgTrue != null ? S.hdgTrue : 0,
-    padding: { top: trackUp ? $('map').clientHeight * 0.3 : 0, bottom: hudPad(), left: 0, right: 0 } });
+  // Suivi de la carte : jamais pendant un geste (glisser, pincer) ni une animation (boutons de zoom), sinon la carte reste figée ;
+  // et seulement si la vue doit réellement changer (économise la batterie).
+  if (follow && !map.isMoving()) {
+    const bearing = trackUp && S.hdgTrue != null ? S.hdgTrue : 0, top = trackUp ? $('map').clientHeight * 0.3 : 0, bottom = hudPad(), cam = [ll[0], ll[1], bearing, top, bottom];
+    if (!lastCam || Math.abs(cam[0] - lastCam[0]) > 1e-7 || Math.abs(cam[1] - lastCam[1]) > 1e-7 || Math.abs(cam[2] - lastCam[2]) > 0.05 || cam[3] !== lastCam[3] || cam[4] !== lastCam[4]) {
+      map.jumpTo({ center: ll, bearing, padding: { top, bottom, left: 0, right: 0 } }); lastCam = cam; }
+  } else lastCam = null;
+  if (follow && t - lastPre > 30000) { lastPre = t; Aero.prefetchSoon(); }   // météo des terrains rafraîchie en vol
 }
 
 // ---------- Capteurs ----------
@@ -144,6 +151,7 @@ function onGps(p) {
     geo('acc', circlePoly(S.lat, S.lon, c.accuracy || 0));
   }
   refresh(); if (!route.length) autoDecl(S.lat, S.lon);
+  Nav.update(S.lat, S.lon, S.gs || 0, S.trk);
 }
 async function startGps() {
   gpsSt('GPS : demande d’autorisation…');
@@ -198,19 +206,34 @@ async function planRoute() {
   const by = (arr, k) => Object.fromEntries(arr.map(i => [i.icaoId, i[k]]));
   const pos = Object.fromEntries(metars.map(m => [m.icaoId, [m.lat, m.lon]])), raw = by(metars, 'rawOb'), taf = by(tafs, 'rawTAF');
   route = ids.map(id => { const a = AirDB.get(id); return { id, ll: a ? [a.lat, a.lon] : pos[id] }; }).filter(r => r.ll);
-  const vp = +$('in-vp').value || 100, wd = +$('in-wd').value || 0, ws = +$('in-ws').value || 0;
-  let html = '<table><tr><th>Branche</th><th>Rm</th><th>NM</th><th>GS</th><th>min</th></tr>', tot = 0, tt = 0;
+  const vp = +$('in-vp').value || 100, mwd = +$('in-wd').value || 0, mws = +$('in-ws').value || 0, altFt = +$('in-alt').value || 3500;
+  let lw = null, wnote = 'Vent saisi à la main';
+  if ($('sw-autowind').checked && route.length > 1) {
+    $('out').textContent = 'Vents en altitude…';
+    const sv = $('in-start').value, st0 = sv ? new Date(sv + ':00Z') : new Date();
+    try { lw = await Winds.legWinds(route, isNaN(st0) ? new Date() : st0, altFt, vp); } catch { lw = null; }
+    wnote = lw && lw.some(Boolean) ? `Vents Open-Meteo à ${altFt} ft, à l’heure de passage estimée` : 'Vent saisi à la main (prévision indisponible)';
+  }
+  let html = '<table><tr><th>Branche</th><th>Rm</th><th>NM</th><th>GS</th><th>min</th><th>Vent</th></tr>', tot = 0, tt = 0;
   for (let i = 0; i < route.length - 1; i++) {
-    const a = route[i].ll, b = route[i + 1].ll, tc = trueCourse(a, b), d = gcDistNm(a, b);
+    const W = (lw && lw[i]) || { dir: mwd, spd: mws }, wd = W.dir, ws = W.spd, a = route[i].ll, b = route[i + 1].ll, tc = trueCourse(a, b), d = gcDistNm(a, b);
     const wca = Math.asin(Math.max(-1, Math.min(1, ws * Math.sin(rad(wd - tc)) / vp))), th = tc + wca * 180 / Math.PI;
     const gs = Math.sqrt(vp * vp - Math.pow(ws * Math.sin(rad(wd - tc)), 2)) - ws * Math.cos(rad(wd - tc)), t = gs > 0 ? d / gs * 60 : 0;
     tot += d; tt += t;
-    html += `<tr><td>${route[i].id}→${route[i + 1].id}</td><td>${pad3(th - mv())}°</td><td>${d.toFixed(1)}</td><td>${Math.round(gs)}</td><td>${Math.round(t)}</td></tr>`;
+    html += `<tr><td>${route[i].id}→${route[i + 1].id}</td><td>${pad3(th - mv())}°</td><td>${d.toFixed(1)}</td><td>${Math.round(gs)}</td><td>${Math.round(t)}</td><td>${pad3(wd)}/${Math.round(ws)}</td></tr>`;
   }
-  html += `<tr><th>Total</th><td></td><td>${tot.toFixed(1)}</td><td></td><td>${Math.round(tt)}</td></tr></table>`;
+  html += `<tr><th>Total</th><td></td><td>${tot.toFixed(1)}</td><td></td><td>${Math.round(tt)}</td><td></td></tr></table><div class="sup" style="margin-top:6px">${wnote}</div>`;
+  const conso = +$('in-conso').value, load = +$('in-fuel').value, resMin = +$('in-res').value;
+  try { localStorage.setItem('vfr.fuel', JSON.stringify({ conso, load, resMin })); } catch { }
+  if (conso > 0 && load > 0) {   // carburant : trajet + réserve réglementaire saisie
+    const trip = conso * tt / 60, res = conso * resMin / 60, left = load - trip - res, okF = left >= 0;
+    html += `<div class="fuel ${okF ? 'ok' : 'bad'}"><b>Carburant</b> : trajet ${Math.round(trip)} L + réserve ${Math.round(res)} L = ${Math.round(trip + res)} L pour ${Math.round(load)} L embarqués ` +
+      `→ ${okF ? 'marge ' + Math.round(left) + ' L (autonomie totale ' + hm0(load / conso * 60) + ')' : '<b>INSUFFISANT : il manque ' + Math.ceil(-left) + ' L</b>'}</div>`;
+  }
   for (const r of route) html += `<h4>${r.id}${AirDB.get(r.id) ? ' ' + AirDB.get(r.id).name : ''}</h4><pre>${raw[r.id] || 'METAR indisponible'}\n${taf[r.id] || 'TAF indisponible'}</pre>`;
   $('out').innerHTML = html;
   if (route.length) autoDecl(route[0].ll[0], route[0].ll[1]);
+  if (route.length > 1) Nav.setRoute(route);   // le guidage vise le premier point de la route
   if (map && map.getSource('route')) {
     const c = route.map(r => [r.ll[1], r.ll[0]]);
     geo('route', line(c));
@@ -220,6 +243,12 @@ async function planRoute() {
     follow = false; $('btn-follow').classList.remove('on'); }
 }
 $('btn-go').onclick = planRoute;
+const hm0 = min => { const m = Math.round(min); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+// valeurs partagées avec l'onglet Briefing (heure de départ, altitude) et mémorisation du carburant
+$('in-start').value = new Date().toISOString().slice(0, 16);
+$('in-start').oninput = () => { $('nb-start').value = $('in-start').value; };
+$('in-alt').oninput = () => { $('nb-alt').value = $('in-alt').value; };
+try { const f = JSON.parse(localStorage.getItem('vfr.fuel')); if (f) { $('in-conso').value = f.conso; $('in-fuel').value = f.load; $('in-res').value = f.resMin; } } catch { }
 
 // ---------- Base aéro / AIRAC ----------
 function renderAirac() { const s = AirDB.status(); $('airac').className = s.lvl; $('airac').textContent = '● ' + s.txt; }
@@ -279,9 +308,10 @@ function renderDiag() {
   L.push('Moteur Capacitor : ' + (C ? 'présent' : 'ABSENT') + (C && C.getPlatform ? ' · plateforme ' + C.getPlatform() : ''));
   L.push('Mode natif : ' + (isNative() ? 'oui' : 'NON'));
   for (const p of ['Geolocation', 'PdfMap', 'NetSession', 'Insets', 'Baro', 'App']) L.push(`${pluginAvailable(p) ? '✓' : '✗'} ${p}${pluginAvailable(p) ? '' : ' (non installé dans l’APK)'}`);
+  if (typeof Vac !== 'undefined' && Vac.report()) L.push(Vac.report());
   L.push('Écran allumé : ' + (navigator.wakeLock ? 'pris en charge' : 'non pris en charge'));
   $('diag').textContent = L.join('\n');
   const I = plug('Insets');
   if (I && I.perms) I.perms().then(r => { $('diag').textContent = L.join('\n') + `\nPermission de position : ${r.declared ? 'déclarée' : 'ABSENTE de l’APK (mets à jour tout le dépôt, y compris plugins/)'}${r.declared ? ' · ' + (r.granted ? 'accordée' : 'pas encore accordée') : ''}`; }).catch(() => { });
 }
-renderDiag(); setTimeout(renderDiag, 1500);
+renderDiag(); setTimeout(renderDiag, 1500); document.querySelector('.tab[data-t="set"]').addEventListener('click', renderDiag);

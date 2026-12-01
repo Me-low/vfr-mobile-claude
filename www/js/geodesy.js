@@ -23,6 +23,7 @@ function lccXY(lat, lon, n = LCC_N, phi = LCC_PHI) {
   return [rho * Math.sin(th), rho0 - rho * Math.cos(th)];
 }
 function geoToPdf(M, lat, lon) {
+  if (M.inv) return [M.inv[0] * lon + M.inv[1] * lat + M.inv[2], M.inv[3] * lon + M.inv[4] * lat + M.inv[5]];   // modèle affine (VAC géoréférencée par ses graduations)
   const [X, Y] = lccXY(lat, lon, M.n, M.phi_ref), Z = -Y;
   return [M.a[0] * X - M.a[1] * Z + M.b[0], M.a[0] * Z + M.a[1] * X + M.b[1]];
 }
@@ -50,15 +51,17 @@ function lccInv(X, Y, n = LCC_N, phi = LCC_PHI) {   // plan Lambert (m) -> [lat,
   return [p * 180 / Math.PI, th / n * 180 / Math.PI];
 }
 function pdfToGeo(M, x, y) {   // point PDF -> [lat, lon]
+  if (M.aff) return [M.aff[3] * x + M.aff[4] * y + M.aff[5], M.aff[0] * x + M.aff[1] * y + M.aff[2]];
   const ar = M.a[0], ai = M.a[1], d = ar * ar + ai * ai, wr = x - M.b[0], wi = y - M.b[1];
   return lccInv((wr * ar + wi * ai) / d, -((wi * ar - wr * ai) / d));
 }
 function modelMeta(M) {   // emprise (lon/lat) de la page + zooms utiles (grande carte OACI comme petite VAC)
   const pts = [];
-  for (let i = 0; i <= 4; i++) for (const [x, y] of [[M.W * i / 4, 0], [M.W * i / 4, M.H], [0, M.H * i / 4], [M.W, M.H * i / 4]]) pts.push(pdfToGeo(M, x, y));
+  const [kx0, ky0, kx1, ky1] = M.clip || [0, 0, M.W, M.H], kw = kx1 - kx0, kh = ky1 - ky0;   // seul le cadre de la carte compte
+  for (let i = 0; i <= 4; i++) for (const [x, y] of [[kx0 + kw * i / 4, ky0], [kx0 + kw * i / 4, ky1], [kx0, ky0 + kh * i / 4], [kx1, ky0 + kh * i / 4]]) pts.push(pdfToGeo(M, x, y));
   const la = pts.map(p => p[0]), lo = pts.map(p => p[1]), s = Math.min(...la), n = Math.max(...la), w = Math.min(...lo), e = Math.max(...lo);
   if (![s, n, w, e].every(isFinite) || s < 30 || n > 75 || w < -30 || e > 45) throw new Error('Calage incohérent : la page ne tombe pas en Europe.');
-  const mpp = 1 / Math.hypot(M.a[0], M.a[1]), span = Math.max(e - w, 1e-6);
+  const mpp = M.mpp || 1 / Math.hypot(M.a[0], M.a[1]), span = Math.max(e - w, 1e-6);
   const minzoom = Math.max(0, Math.min(12, Math.floor(Math.log2(360 / span)) - 1)); let mz = 18;
   for (let z = minzoom + 1; z <= 18; z++) if (outM(z, (s + n) / 2) <= mpp / 6) { mz = z; break; }   // 6 px par point PDF au maximum
   const pad = span * 0.01;
@@ -111,3 +114,11 @@ const ICONS = {
 const svgIcon = n => `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
 const initIcons = () => document.querySelectorAll('i[data-i]').forEach(e => { e.innerHTML = svgIcon(e.dataset.i); });
 initIcons();
+
+// Modèle d'une VAC géoréférencée automatiquement : relation affine (lon, lat) = f(x, y) fournie par VacGeo, et son inverse pour le moteur de tuiles
+function affineModel(info, W, H) {
+  const [a, b, c, d, e, f] = info.coef, det = a * e - b * d;
+  if (!isFinite(det) || Math.abs(det) < 1e-18) throw new Error('transformation non inversible');
+  return { type: 'affine', aff: info.coef, inv: [e / det, -b / det, (b * f - c * e) / det, -d / det, a / det, (c * d - a * f) / det], mpp: (info.ex + info.ey) / 2, W, H,
+    clip: info.cadre, rms: Math.round(info.rms * 10) / 10, max: Math.round(info.max * 10) / 10, auto: true, rotation: info.rotation };
+}

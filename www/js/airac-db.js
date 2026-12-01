@@ -2,7 +2,8 @@
 const AirDB = (() => {
   const KEY = 'vfr.airdb.v1', EPOCH = Date.UTC(2025, 0, 23), D = 28 * 864e5;
   const SRC = 'https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv';
-  let db = null, idx = {};
+  const XKEY = 'vfr.airdb.x.v1', SRC_RW = 'https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/runways.csv', SRC_FR = 'https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airport-frequencies.csv';
+  let db = null, idx = {}, ex = null; try { ex = JSON.parse(localStorage.getItem(XKEY)); } catch { }
   function airac(now = new Date()) {
     const k = Math.floor((now - EPOCH) / D), start = new Date(EPOCH + k * D), end = new Date(EPOCH + (k + 1) * D);
     const y = start.getUTCFullYear(); let first = k;
@@ -39,9 +40,22 @@ const AirDB = (() => {
     localStorage.setItem(KEY, JSON.stringify(nd));                         // l'ancienne base reste si ça échoue
     db = nd; index();
   }
+  async function updateExtra() {   // pistes et fréquences des aérodromes d'Europe (contrôle d'intégrité avant remplacement)
+    const eu = new Set(db.list.filter(a => a[2] > 34 && a[2] < 72 && a[3] > -25 && a[3] < 45).map(a => a[0]));
+    const [rt, ft] = await Promise.all([fetch(SRC_RW).then(r => r.text()), fetch(SRC_FR).then(r => r.text())]);
+    const R = parseCsv(rt), F = parseCsv(ft), rh = R[0], fh = F[0], rc = n => rh.indexOf(n), fc = n => fh.indexOf(n), num = v => { const x = parseFloat(v); return isFinite(x) ? x : null; };
+    const rw = {}, fr = {};
+    for (let i = 1; i < R.length; i++) { const r = R[i], id = r[rc('airport_ident')]; if (!eu.has(id)) continue;
+      (rw[id] = rw[id] || []).push([r[rc('le_ident')], r[rc('he_ident')], num(r[rc('length_ft')]), num(r[rc('width_ft')]), r[rc('surface')] || '', r[rc('lighted')] === '1' ? 1 : 0, r[rc('closed')] === '1' ? 1 : 0, num(r[rc('le_heading_degT')]), num(r[rc('he_heading_degT')])]); }
+    for (let i = 1; i < F.length; i++) { const r = F[i], id = r[fc('airport_ident')]; if (!eu.has(id)) continue; const m = num(r[fc('frequency_mhz')]); if (m) (fr[id] = fr[id] || []).push([r[fc('type')], r[fc('description')], m]); }
+    if (Object.keys(rw).length < 500) throw new Error('pistes incomplètes');
+    const nx = { t: Date.now(), airac: airac().id, rw, fr }; localStorage.setItem(XKEY, JSON.stringify(nx)); ex = nx;
+  }
   async function ensureFresh(force) {
-    if (force || !db || db.airac !== airac().id) { try { await update(); return true; } catch (e) { return false; } }
-    return true;
+    let ok = true;
+    if (force || !db || db.airac !== airac().id) { try { await update(); } catch (e) { ok = false; } }
+    if (db && (force || !ex || ex.airac !== airac().id)) { try { await updateExtra(); } catch (e) { } }
+    return ok;
   }
   function status() {
     const cur = airac();
@@ -52,6 +66,7 @@ const AirDB = (() => {
       : { lvl: 'orange', txt: `Base du cycle ${db.airac}, cycle actuel ${cur.id} : mise à jour nécessaire` };
   }
   load();
-  return { airac, ensureFresh, status, ready: () => !!db, list: () => (db ? db.list : []),
+  const extra = icao => ({ rw: (ex && ex.rw[(icao || '').toUpperCase()]) || [], fr: (ex && ex.fr[(icao || '').toUpperCase()]) || [] });
+  return { airac, ensureFresh, status, extra, ready: () => !!db, list: () => (db ? db.list : []),
     get: icao => { const a = idx[(icao || '').toUpperCase()]; return a ? { icao: a[0], name: a[1], lat: a[2], lon: a[3], elev: a[4] } : null; } };
 })();

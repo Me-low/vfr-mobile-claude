@@ -8,12 +8,21 @@ final class TileWarp {
     final double n, p0, rho0, ar, ai, br, bi, W, H;
     final double[] nx = new double[(N + 1) * (N + 1)], ny = new double[(N + 1) * (N + 1)];
     double x0, y0, x1, y1, latC;
+    double[] inv = null;                    // modèle affine : (lon, lat) -> (x, y) = [ix0, ix1, ix2, iy0, iy1, iy2]
+    double mpp = 0, cx0, cy0, cx1, cy1;     // mètres par point (modèle affine) et cadre de la carte (découpage)
 
     TileWarp(double n, double phiRef, double ar, double ai, double br, double bi, double W, double H) {
         this.n = n; this.ar = ar; this.ai = ai; this.br = br; this.bi = bi; this.W = W; this.H = H;
         this.p0 = Math.toRadians(phiRef);
         this.rho0 = A * (Math.cos(p0) / Math.sqrt(1 - Math.pow(E * Math.sin(p0), 2))) / n;
+        this.cx0 = 0; this.cy0 = 0; this.cx1 = W; this.cy1 = H;
     }
+
+    /** Cartes VAC géoréférencées par leurs graduations : relation affine (lon, lat) -> point PDF, sans projection intermédiaire. */
+    void useAffine(double[] inverse, double metersPerPt) { this.inv = inverse; this.mpp = metersPerPt; }
+
+    /** Ne garde que le cadre de la carte (les marges et légendes de la page restent transparentes). */
+    void setClip(double x0, double y0, double x1, double y1) { cx0 = Math.max(0, x0); cy0 = Math.max(0, y0); cx1 = Math.min(W, x1); cy1 = Math.min(H, y1); }
 
     private static double t(double p) {
         double s = Math.sin(p);
@@ -22,6 +31,7 @@ final class TileWarp {
 
     /** lat/lon (degrés) -> point PDF (x, y) en points, y vers le bas. */
     void geoToPdf(double lat, double lon, double[] o) {
+        if (inv != null) { o[0] = inv[0] * lon + inv[1] * lat + inv[2]; o[1] = inv[3] * lon + inv[4] * lat + inv[5]; return; }
         double rho = rho0 * Math.pow(t(Math.toRadians(lat)) / t(p0), n), th = n * Math.toRadians(lon);
         double X = rho * Math.sin(th), Z = -(rho0 - rho * Math.cos(th));
         o[0] = ar * X - ai * Z + br;
@@ -30,7 +40,7 @@ final class TileWarp {
 
     static double outM(int z, double lat) { return 40075016.686 * Math.cos(Math.toRadians(lat)) / (TS * Math.pow(2, z)); }
 
-    double mPerPt() { return 1.0 / Math.hypot(ar, ai); }
+    double mPerPt() { return mpp > 0 ? mpp : 1.0 / Math.hypot(ar, ai); }
 
     /** Calcule les noeuds du maillage et la zone source (clippée à la page). false si la tuile est hors carte. */
     boolean mesh(int z, int x, int y) {
@@ -47,8 +57,8 @@ final class TileWarp {
                 minY = Math.min(minY, o[1]); maxY = Math.max(maxY, o[1]);
             }
         }
-        x0 = Math.max(0, minX - 2); y0 = Math.max(0, minY - 2);
-        x1 = Math.min(W, maxX + 2); y1 = Math.min(H, maxY + 2);
+        x0 = Math.max(cx0, minX - 2); y0 = Math.max(cy0, minY - 2);
+        x1 = Math.min(cx1, maxX + 2); y1 = Math.min(cy1, maxY + 2);
         return x1 > x0 + 0.5 && y1 > y0 + 0.5;
     }
 
@@ -70,7 +80,7 @@ final class TileWarp {
                 int a = cj * (N + 1) + ci, b = a + 1, c = a + N + 1, d = c + 1;
                 double X = (nx[a] * (1 - fx) + nx[b] * fx) * (1 - fy) + (nx[c] * (1 - fx) + nx[d] * fx) * fy;
                 double Y = (ny[a] * (1 - fx) + ny[b] * fx) * (1 - fy) + (ny[c] * (1 - fx) + ny[d] * fx) * fy;
-                if (X < 0 || Y < 0 || X > W || Y > H) continue;           // hors page : transparent
+                if (X < cx0 || Y < cy0 || X > cx1 || Y > cy1) continue;   // hors du cadre de la carte : transparent
                 double sx = Math.min(w1, Math.max(0, (X - x0) * sc - .5)), sy = Math.min(h1, Math.max(0, (Y - y0) * sc - .5));
                 int ix = (int) sx, iy = (int) sy, jx = Math.min(w1, ix + 1), jy = Math.min(h1, iy + 1);
                 double gx = sx - ix, gy = sy - iy;

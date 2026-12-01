@@ -188,12 +188,14 @@ public class PdfMapPlugin extends Plugin {
                 return;
             }
             JSObject mo = call.getObject("model");
-            JSONArray a = mo.getJSONArray("a"), b = mo.getJSONArray("b");
+            JSONArray a = mo.optJSONArray("a"), b = mo.optJSONArray("b"), inv = mo.optJSONArray("inv"), clip = mo.optJSONArray("clip");
             synchronized (lock) {
                 Doc d = open(id);
                 selectPage(d, pg);
-                TileWarp w = new TileWarp(mo.getDouble("n"), mo.getDouble("phi_ref"),
-                        a.getDouble(0), a.getDouble(1), b.getDouble(0), b.getDouble(1), d.W, d.H);
+                TileWarp w = new TileWarp(mo.optDouble("n", 0.7256), mo.optDouble("phi_ref", 46.5),
+                        a != null ? a.getDouble(0) : 1, a != null ? a.getDouble(1) : 0, b != null ? b.getDouble(0) : 0, b != null ? b.getDouble(1) : 0, d.W, d.H);
+                if (inv != null) w.useAffine(new double[] { inv.getDouble(0), inv.getDouble(1), inv.getDouble(2), inv.getDouble(3), inv.getDouble(4), inv.getDouble(5) }, mo.optDouble("mpp", 1));
+                if (clip != null) w.setClip(clip.getDouble(0), clip.getDouble(1), clip.getDouble(2), clip.getDouble(3));
                 if (!w.mesh(z, x, y)) { call.resolve(new JSObject()); return; }   // tuile hors carte
                 double sc = w.regionScale(z);
                 int bw = Math.max(1, (int) Math.ceil((w.x1 - w.x0) * sc)), bh = Math.max(1, (int) Math.ceil((w.y1 - w.y0) * sc));
@@ -276,6 +278,22 @@ public class PdfMapPlugin extends Plugin {
             call.resolve(o);
         } catch (Exception e) {
             call.reject("Téléchargement : " + e.getMessage());
+        }
+    }
+
+    /** Contenu du PDF (base64) : lu côté JavaScript pour repérer les graduations de la carte. */
+    @PluginMethod
+    public void read(PluginCall call) {
+        try {
+            File f = new File(mapDir(call.getString("id")), "map.pdf");
+            byte[] bytes = new byte[(int) f.length()];
+            try (FileInputStream in = new FileInputStream(f)) {
+                int off = 0;
+                while (off < bytes.length) { int n = in.read(bytes, off, bytes.length - off); if (n <= 0) break; off += n; }
+            }
+            call.resolve(data(bytes));
+        } catch (Exception e) {
+            call.reject("Lecture impossible : " + e.getMessage());
         }
     }
 

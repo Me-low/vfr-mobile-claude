@@ -1,6 +1,6 @@
 {
   "name": "vfr-mobile",
-  "version": "1.0.1",
+  "version": "1.2.0",
   "private": true,
   "scripts": {
     "copy-libs": "mkdir -p www/lib && cp node_modules/maplibre-gl/dist/maplibre-gl.js node_modules/maplibre-gl/dist/maplibre-gl.css www/lib/ && (cp node_modules/@capacitor/core/dist/capacitor.js www/lib/capacitor.js || echo 'capacitor.js introuvable')",

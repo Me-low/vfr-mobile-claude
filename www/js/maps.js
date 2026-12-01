@@ -47,7 +47,7 @@ function renderMaps() {
   box.innerHTML = Maps.st.items.map(it => { const vac = it.kind === 'vac', on = vac ? it.id === Maps.st.vac : it.id === Maps.st.active;
     return `<div class="card mapitem ${on ? 'act' : ''}">
     <div class="title">${it.name}<span class="chipact">${vac ? 'VAC' : 'OACI'}</span>${on ? '<span class="chipact">' + (vac ? 'Affichée' : 'Active') + '</span>' : ''}</div>
-    <div class="sup">${it.model ? 'Calée · erreur moyenne ' + it.model.rms + ' m' : 'À caler'}</div>
+    <div class="sup">${it.model ? (it.model.auto ? 'Géoréférencée automatiquement · ±' + it.model.rms + ' m' : 'Calée · erreur moyenne ' + it.model.rms + ' m') : 'À caler'}</div>
     ${vac && on ? `<input type="range" min="10" max="100" value="${vacOp}" data-a="op" aria-label="Opacité de la VAC">` : ''}
     <div class="actions">${it.model ? `<button class="btn tonal" data-a="use" data-id="${it.id}">${vac ? (on ? 'Masquer' : 'Afficher') : 'Utiliser'}</button>` : ''}
     <button class="btn text" data-a="cal" data-id="${it.id}">Caler</button><button class="btn text" data-a="json" data-id="${it.id}">Calage .json</button><button class="btn text" data-a="del" data-id="${it.id}">Supprimer</button></div></div>`; }).join('')
