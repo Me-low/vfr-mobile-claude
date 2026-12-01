@@ -112,7 +112,7 @@ function loadVac() {   // carte d'aérodrome (VAC) par-dessus la carte OACI
   renderVacSwitcher(it);
   if (!it) return;
   let m; try { m = modelMeta(it.model); } catch { return; }
-  map.addSource('vac', { type: 'raster', tileSize: 512, minzoom: m.minzoom, maxzoom: m.maxzoom, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
+  map.addSource('vac', { type: 'raster', tileSize: 1024, minzoom: m.minzoom, maxzoom: m.maxzoom, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
   map.addLayer({ id: 'vac', type: 'raster', source: 'vac', layout: { visibility: vacShown ? 'visible' : 'none' }, paint: { 'raster-opacity': Maps.st.vacOpacity ?? 0.85, 'raster-fade-duration': 0 } }, 'airports');
 }
 $('btn-vac').onclick = () => {
@@ -337,9 +337,10 @@ if (screen.orientation) screen.orientation.addEventListener('change', () => setT
 // Carte en mode sombre : fond de page et luminosité réduite pour limiter l'éblouissement
 function applyMapTheme() {
   if (!map || !map.getLayer || !map.getLayer('oaci')) return;
-  const dark = document.documentElement.dataset.theme === 'dark';
-  try { map.setPaintProperty('oaci', 'raster-brightness-max', dark ? 0.72 : 1);
-    map.setPaintProperty('bg', 'background-color', getComputedStyle(document.documentElement).getPropertyValue('--md-surface-highest').trim() || '#e2e2e9'); } catch { }
+  try {
+    map.setPaintProperty('oaci', 'raster-brightness-max', 1);
+    map.setPaintProperty('bg', 'background-color', getComputedStyle(document.documentElement).getPropertyValue('--md-surface-highest').trim() || '#e2e2e9');
+  } catch { }
 }
 window.addEventListener('themechange', applyMapTheme);
 
