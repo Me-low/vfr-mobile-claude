@@ -348,20 +348,25 @@ const VacGeo = (() => {
   const memeCouleur = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
   function lireEtiquette(chars, t) {
     const { x, y, cote } = t; let bx, by;
-    if (cote === 'gauche' || cote === 'droite') { bx = cote === 'gauche' ? [x, x + 28] : [x - 28, x]; by = [y - 18, y + 12]; }
-    else { bx = [x - 20, x + 20]; by = cote === 'haut' ? [y, y + 14] : [y - 14, y]; }
+    if (cote === 'gauche' || cote === 'droite') { bx = cote === 'gauche' ? [x, x + 40] : [x - 40, x]; by = [y - 22, y + 14]; }
+    else { bx = [x - 24, x + 24]; by = cote === 'haut' ? [y, y + 20] : [y - 20, y]; }
     const zone = chars.filter(c => { const cx = (c.x0 + c.x1) / 2, cy = (c.top + c.bottom) / 2; return bx[0] <= cx && cx <= bx[1] && by[0] <= cy && cy <= by[1] && memeCouleur(c.non_stroking_color, t.couleur); });
     const m = ETIQ.exec(texte(zone).replace(/\n/g, ' ')); if (!m) return null;
     return +m[1] + +m[2] / 60 + (m[3] ? +m[3] : 0) / 3600;
   }
-  function valuer(axe, liste, chars, arp, pasForce) {
-    const sens = axe === 'lat' ? -1 : 1, ia = axe === 'lat' ? 0 : 1, etiquettes = [];
+  function compterEtiquettes(axe, liste, chars, arp) {
+    const ia = axe === 'lat' ? 0 : 1, etiquettes = [];
     for (const t of liste) {
       let v = lireEtiquette(chars, t);
       if (v !== null && arp && Math.abs(Math.abs(v) - Math.abs(arp[ia])) > 2) v = null;
       const voisines = liste.filter(u => u.cote === t.cote && Math.abs(u.pos - t.pos) < 0.6 * t.pas_pt);
       if (v !== null && t.longueur >= Math.max(...voisines.map(u => u.longueur))) etiquettes.push([t, v]);
     }
+    return etiquettes;
+  }
+  function valuer(axe, liste, chars, arp, pasForce) {
+    const sens = axe === 'lat' ? -1 : 1, ia = axe === 'lat' ? 0 : 1;
+    const etiquettes = compterEtiquettes(axe, liste, chars, arp);
     if (!etiquettes.length) throw new Error(`aucune étiquette de ${axe} lisible`);
     const signer = v => { if (!arp) return v; const a = arp[ia]; return Math.abs(v - a) <= Math.abs(-v - a) ? v : -v; };
     const [ref, v0] = etiquettes[0]; let vref = signer(v0);
@@ -378,7 +383,7 @@ const VacGeo = (() => {
     }
     for (const t of liste) t.valeur = vref + rang(t) * pas;
     for (const [t, v] of etiquettes) if (Math.abs(Math.abs(t.valeur) - v) > 1 / 7200) throw new Error(`étiquettes de ${axe} contradictoires avec le pas déduit`);
-    return pas;
+    return { pas, vref, pas_pt: median(liste.map(t => t.pas_pt)) };
   }
 
   // ---------------------------------------------------------------- ajustement
@@ -409,7 +414,30 @@ const VacGeo = (() => {
     opt = opt || {}; const tolerance = opt.tolerance || 0.5;
     const trouve = meilleurCadre(page); if (!trouve) return { ok: false, reason: 'aucune graduation (page de texte ou de légende)' };
     const { cadre, ticks } = trouve; let m;
-    try { valuer('lat', ticks.lat, page.chars, arp, opt.pas); valuer('lon', ticks.lon, page.chars, arp, opt.pas); m = ajuster(ticks); }
+    try {
+      const nEtLat = compterEtiquettes('lat', ticks.lat, page.chars, arp).length;
+      const nEtLon = compterEtiquettes('lon', ticks.lon, page.chars, arp).length;
+      if (!opt.pas && nEtLat === 1 && nEtLon >= 2) {
+        const resLon = valuer('lon', ticks.lon, page.chars, arp, null);
+        const latRef = arp ? arp[0] : compterEtiquettes('lat', ticks.lat, page.chars, arp)[0][1];
+        const [kx, ky] = metresParDegre(latRef);
+        const echelleMParPt = (resLon.pas * kx) / resLon.pas_pt;
+        const pasLatPt = median(ticks.lat.map(t => t.pas_pt));
+        const pasLatSec = pyRound((echelleMParPt * pasLatPt / ky) * 3600);
+        valuer('lat', ticks.lat, page.chars, arp, pasLatSec);
+      } else if (!opt.pas && nEtLon === 1 && nEtLat >= 2) {
+        const resLat = valuer('lat', ticks.lat, page.chars, arp, null);
+        const [kx, ky] = metresParDegre(resLat.vref);
+        const echelleMParPt = (resLat.pas * ky) / resLat.pas_pt;
+        const pasLonPt = median(ticks.lon.map(t => t.pas_pt));
+        const pasLonSec = pyRound((echelleMParPt * pasLonPt / kx) * 3600);
+        valuer('lon', ticks.lon, page.chars, arp, pasLonSec);
+      } else {
+        valuer('lat', ticks.lat, page.chars, arp, opt.pas);
+        valuer('lon', ticks.lon, page.chars, arp, opt.pas);
+      }
+      m = ajuster(ticks);
+    }
     catch (e) { return { ok: false, reason: String(e.message || e) }; }
     const echelle = (m.ex + m.ey) / 2, rms = Math.sqrt(m.residus.reduce((s, r) => s + r * r, 0) / m.residus.length), maxi = Math.max(...m.residus.map(Math.abs));
     const info = { cadre, coef: m.coef, ex: m.ex, ey: m.ey, rotation: m.rotation, rms, max: maxi, nLat: ticks.lat.length, nLon: ticks.lon.length, echelle };
