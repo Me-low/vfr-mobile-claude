@@ -348,8 +348,8 @@ const VacGeo = (() => {
   const memeCouleur = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
   function lireEtiquette(chars, t) {
     const { x, y, cote } = t; let bx, by;
-    if (cote === 'gauche' || cote === 'droite') { bx = cote === 'gauche' ? [x, x + 40] : [x - 40, x]; by = [y - 22, y + 14]; }
-    else { bx = [x - 24, x + 24]; by = cote === 'haut' ? [y, y + 20] : [y - 20, y]; }
+    if (cote === 'gauche' || cote === 'droite') { bx = cote === 'gauche' ? [x, x + 46] : [x - 46, x]; by = [y - 26, y + 22]; }
+    else { bx = [x - 28, x + 28]; by = cote === 'haut' ? [y, y + 24] : [y - 24, y]; }
     const zone = chars.filter(c => { const cx = (c.x0 + c.x1) / 2, cy = (c.top + c.bottom) / 2; return bx[0] <= cx && cx <= bx[1] && by[0] <= cy && cy <= by[1] && memeCouleur(c.non_stroking_color, t.couleur); });
     const m = ETIQ.exec(texte(zone).replace(/\n/g, ' ')); if (!m) return null;
     return +m[1] + +m[2] / 60 + (m[3] ? +m[3] : 0) / 3600;
@@ -417,7 +417,7 @@ const VacGeo = (() => {
     try {
       const nEtLat = compterEtiquettes('lat', ticks.lat, page.chars, arp).length;
       const nEtLon = compterEtiquettes('lon', ticks.lon, page.chars, arp).length;
-      if (!opt.pas && nEtLat === 1 && nEtLon >= 2) {
+      const inferLatFromLon = () => {
         const resLon = valuer('lon', ticks.lon, page.chars, arp, null);
         const latRef = arp ? arp[0] : compterEtiquettes('lat', ticks.lat, page.chars, arp)[0][1];
         const [kx, ky] = metresParDegre(latRef);
@@ -425,16 +425,23 @@ const VacGeo = (() => {
         const pasLatPt = median(ticks.lat.map(t => t.pas_pt));
         const pasLatSec = pyRound((echelleMParPt * pasLatPt / ky) * 3600);
         valuer('lat', ticks.lat, page.chars, arp, pasLatSec);
-      } else if (!opt.pas && nEtLon === 1 && nEtLat >= 2) {
+      };
+      const inferLonFromLat = () => {
         const resLat = valuer('lat', ticks.lat, page.chars, arp, null);
         const [kx, ky] = metresParDegre(resLat.vref);
         const echelleMParPt = (resLat.pas * ky) / resLat.pas_pt;
         const pasLonPt = median(ticks.lon.map(t => t.pas_pt));
         const pasLonSec = pyRound((echelleMParPt * pasLonPt / kx) * 3600);
         valuer('lon', ticks.lon, page.chars, arp, pasLonSec);
-      } else {
-        valuer('lat', ticks.lat, page.chars, arp, opt.pas);
-        valuer('lon', ticks.lon, page.chars, arp, opt.pas);
+      };
+
+      if (!opt.pas && nEtLat === 1 && nEtLon >= 2) inferLatFromLon();
+      else if (!opt.pas && nEtLon === 1 && nEtLat >= 2) inferLonFromLat();
+      else {
+        try { valuer('lat', ticks.lat, page.chars, arp, opt.pas); }
+        catch (eLat) { if (!opt.pas && nEtLat >= 1 && nEtLon >= 2) inferLatFromLon(); else throw eLat; }
+        try { valuer('lon', ticks.lon, page.chars, arp, opt.pas); }
+        catch (eLon) { if (!opt.pas && nEtLon >= 1 && nEtLat >= 2) inferLonFromLat(); else throw eLon; }
       }
       m = ajuster(ticks);
     }
