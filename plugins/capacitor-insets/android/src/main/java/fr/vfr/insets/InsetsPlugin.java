@@ -2,6 +2,7 @@ package fr.vfr.insets;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -19,10 +20,36 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import org.json.JSONArray;
 
-/** Renvoie, en px CSS, la part de l'écran (barres système, encoche, barre de gestes) qui recouvre réellement la WebView. */
+/** Renvoie les marges d'écran, gère les barres système, les couleurs Material You et les mises à jour OTA de www/. */
 @CapacitorPlugin(name = "Insets")
 public class InsetsPlugin extends Plugin {
+    private static final String PREFS = "vfr_ota_prefs";
+    private static final String KEY_BUNDLE = "active_bundle";
+
+    private File otaRoot() {
+        return new File(getContext().getFilesDir(), "ota_www");
+    }
+
+    private SharedPreferences prefs() {
+        return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static void deleteRec(File f) {
+        if (f == null || !f.exists()) return;
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteRec(k);
+        f.delete();
+    }
+
     @Override
     public void load() {
         final Activity a = getActivity();
@@ -32,7 +59,126 @@ public class InsetsPlugin extends Plugin {
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                 a.getWindow().setAttributes(lp);
             }
+            // Si une mise à jour OTA valide est installée, bascule la WebView dessus dès le démarrage
+            String ver = prefs().getString(KEY_BUNDLE, null);
+            if (ver != null) {
+                File dir = new File(otaRoot(), ver);
+                if (new File(dir, "index.html").exists()) {
+                    try {
+                        getBridge().setServerBasePath(dir.getAbsolutePath());
+                    } catch (Exception ignored) { }
+                } else {
+                    prefs().edit().remove(KEY_BUNDLE).apply();
+                }
+            }
         });
+    }
+
+    @PluginMethod
+    public void otaInfo(PluginCall call) {
+        JSObject o = new JSObject();
+        String ver = prefs().getString(KEY_BUNDLE, "");
+        o.put("version", ver);
+        o.put("active", !ver.isEmpty() && new File(new File(otaRoot(), ver), "index.html").exists());
+        call.resolve(o);
+    }
+
+    /** Télécharge les fichiers modifiés d'une nouvelle version depuis GitHub Pages et active le nouveau bundle. */
+    @PluginMethod
+    public void otaUpdate(PluginCall call) {
+        getBridge().execute(() -> {
+            try {
+                String baseUrl = call.getString("baseUrl");
+                String version = call.getString("version");
+                JSONArray files = call.getArray("files");
+                if (baseUrl == null || version == null || files == null) {
+                    call.reject("Paramètres OTA manquants");
+                    return;
+                }
+                if (!baseUrl.endsWith("/")) baseUrl += "/";
+                File dest = new File(otaRoot(), version);
+                deleteRec(dest);
+                dest.mkdirs();
+
+                String curVer = prefs().getString(KEY_BUNDLE, "");
+                File curDir = curVer.isEmpty() ? null : new File(otaRoot(), curVer);
+
+                for (int i = 0; i < files.length(); i++) {
+                    JSObject item = JSObject.fromJSONObject(files.getJSONObject(i));
+                    String rel = item.getString("path");
+                    boolean changed = item.optBoolean("changed", true);
+                    if (rel == null || rel.contains("..")) continue;
+
+                    File outFile = new File(dest, rel);
+                    outFile.getParentFile().mkdirs();
+
+                    // Si le fichier n'a pas changé et existe déjà dans le bundle précédent, on le copie localement
+                    File prevFile = (curDir != null && !changed) ? new File(curDir, rel) : null;
+                    if (prevFile != null && prevFile.exists()) {
+                        try (InputStream in = new FileInputStream(prevFile);
+                             OutputStream out = new FileOutputStream(outFile)) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        }
+                        continue;
+                    }
+
+                    // Sinon on le télécharge depuis GitHub Pages
+                    HttpURLConnection c = (HttpURLConnection) new URL(baseUrl + rel + "?v=" + version).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(20000);
+                    int code = c.getResponseCode();
+                    if (code != 200) {
+                        c.disconnect();
+                        deleteRec(dest);
+                        call.reject("HTTP " + code + " sur " + rel);
+                        return;
+                    }
+                    try (InputStream in = c.getInputStream();
+                         OutputStream out = new FileOutputStream(outFile)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                    c.disconnect();
+                }
+
+                if (!new File(dest, "index.html").exists()) {
+                    deleteRec(dest);
+                    call.reject("index.html manquant dans le bundle OTA");
+                    return;
+                }
+
+                prefs().edit().putString(KEY_BUNDLE, version).apply();
+                // Nettoie les anciens bundles
+                File[] oldDirs = otaRoot().listFiles();
+                if (oldDirs != null) {
+                    for (File d : oldDirs) {
+                        if (!d.getName().equals(version)) deleteRec(d);
+                    }
+                }
+
+                final String absPath = dest.getAbsolutePath();
+                getActivity().runOnUiThread(() -> {
+                    try {
+                        getBridge().setServerBasePath(absPath);
+                        call.resolve();
+                    } catch (Exception e) {
+                        call.reject("Bascule WebView : " + e.getMessage());
+                    }
+                });
+            } catch (Exception e) {
+                call.reject("Erreur OTA : " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void otaReset(PluginCall call) {
+        prefs().edit().remove(KEY_BUNDLE).apply();
+        deleteRec(otaRoot());
+        call.resolve();
     }
 
     @PluginMethod

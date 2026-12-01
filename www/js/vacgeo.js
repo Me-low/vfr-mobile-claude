@@ -440,7 +440,9 @@ const VacGeo = (() => {
     }
     catch (e) { return { ok: false, reason: String(e.message || e) }; }
     const echelle = (m.ex + m.ey) / 2, rms = Math.sqrt(m.residus.reduce((s, r) => s + r * r, 0) / m.residus.length), maxi = Math.max(...m.residus.map(Math.abs));
-    const info = { cadre, coef: m.coef, ex: m.ex, ey: m.ey, rotation: m.rotation, rms, max: maxi, nLat: ticks.lat.length, nLon: ticks.lon.length, echelle };
+    const titreM = /\b(APP|ATT|VLC|IAC|SID|STAR)\s*\d{2}\b/.exec(texte(page.chars));
+    const label = titreM ? titreM[0].replace(/\s+/, ' ') : null;
+    const info = { cadre, coef: m.coef, ex: m.ex, ey: m.ey, rotation: m.rotation, rms, max: maxi, nLat: ticks.lat.length, nLon: ticks.lon.length, echelle, label };
     if (Math.abs(m.ex / m.ey - 1) > 0.02) return Object.assign(info, { ok: false, reason: 'échelles x et y incohérentes (étiquettes mal lues ?)' });
     if (maxi / echelle > tolerance) return Object.assign(info, { ok: false, reason: `résidu max ${(maxi / echelle).toFixed(2)} pt > ${tolerance} : calage non fiable` });
     return Object.assign(info, { ok: true });

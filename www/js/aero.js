@@ -126,17 +126,29 @@ const Vac = (() => {
     const e = reg[icao]; if (e.geo && e.geo.id === id) return e.geo;
     const bytes = Uint8Array.from(atob((await PdfMap.read({ id })).data), c => c.charCodeAt(0)); await new Promise(r => setTimeout(r, 30));
     const a = VacGeo.analyse(bytes), lines = [];
-    const pages = a.pages.map((p, i) => { const o = { ok: !!p.ok, reason: p.reason || '' };
+    const pages = a.pages.map((p, i) => { const o = { ok: !!p.ok, reason: p.reason || '', label: p.label || `Page ${i + 1}` };
       if (p.ok) { try { o.model = affineModel(p, p.W, p.H); modelMeta(o.model); } catch (err) { o.ok = false; o.reason = String(err.message || err); delete o.model; } }
       lines.push(`p.${i + 1} : ${o.ok ? `✓ ±${o.model.rms} m (${p.nLat}+${p.nLon} amorces, échelle ${p.echelle.toFixed(1)} m/pt)` : o.reason}`); return o; });
     const geo = { id, arp: a.arp, pages }; e.geo = geo; localStorage.setItem(KEY, JSON.stringify(reg)); report = `VAC ${icao} · ${lines.join(' | ')}`; return geo;
   }
-  function putOnMap(icao, id, geo, k) {   // crée (ou met à jour) la carte VAC calée et l'affiche par-dessus la carte OACI
-    const m = geo.pages[k].model, iid = `vac-${icao}-p${k}`; let it = Maps.st.items.find(i => i.id === iid);
-    const f = { file: id, page: k, name: `VAC ${icao}`, W: m.W, H: m.H, model: m, kind: 'vac', auto: true, pts: [] };
-    if (it) Object.assign(it, f); else { it = Object.assign({ id: iid }, f); Maps.st.items.push(it); }
-    Maps.save(); vacShown = true; $('btn-vac').classList.add('on'); activate(it, true);
-    const b = modelMeta(m).bounds; if (typeof map !== 'undefined' && map) { follow = false; $('btn-follow').classList.remove('on'); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 70, left: 30, right: 30, bottom: hudPad() + 30 }, maxZoom: 16 }); }
+  function syncVacItems(icao, id, geo) {   // crée ou met à jour toutes les pages géoréférencées de cette VAC dans Maps.st.items
+    geo.pages.forEach((pg, idx) => {
+      if (!pg.ok || !pg.model) return;
+      const m = pg.model, iid = `vac-${icao}-p${idx}`;
+      let it = Maps.st.items.find(i => i.id === iid);
+      const f = { file: id, page: idx, vacGroup: `vac-${icao}`, pageLabel: pg.label || `Page ${idx + 1}`, name: `VAC ${icao} · ${pg.label || 'p.' + (idx + 1)}`, W: m.W, H: m.H, model: m, kind: 'vac', auto: true, pts: [] };
+      if (it) Object.assign(it, f); else { it = Object.assign({ id: iid }, f); Maps.st.items.push(it); }
+    });
+    Maps.save();
+  }
+  function putOnMap(icao, id, geo, k, keepView = false) {   // crée (ou met à jour) les cartes VAC calées et affiche la page k par-dessus la carte OACI
+    syncVacItems(icao, id, geo);
+    const m = geo.pages[k].model, it = Maps.st.items.find(i => i.id === `vac-${icao}-p${k}`);
+    vacShown = true; $('btn-vac').classList.add('on'); activate(it, true);
+    if (!keepView) {
+      const b = modelMeta(m).bounds;
+      if (typeof map !== 'undefined' && map) { follow = false; $('btn-follow').classList.remove('on'); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 70, left: 30, right: 30, bottom: hudPad() + 30 }, maxZoom: 16 }); }
+    }
     return m;
   }
   async function overlay(icao) {   // un toucher : téléchargement, analyse, superposition automatique ; sinon lecteur + repli manuel
@@ -145,9 +157,13 @@ const Vac = (() => {
     if (busy) return; busy = true;
     try {
       snack(`VAC ${icao} : téléchargement…`, 15000); const { id } = await ensure(icao);
-      snack(`VAC ${icao} : lecture des graduations…`, 15000); const geo = await georef(icao, id), k = geo.pages.findIndex(p => p.ok);
+      snack(`VAC ${icao} : lecture des graduations…`, 15000); const geo = await georef(icao, id);
+      let k = geo.pages.findIndex(p => p.ok && /^ATT/i.test(p.label));
+      if (k < 0) k = geo.pages.findIndex(p => p.ok);
       if (k < 0) { busy = false; snack('Géoréférencement automatique impossible : voir le lecteur.', 5000); await show(icao); status('Calage automatique impossible — ' + geo.pages.map((p, i) => `p.${i + 1} : ${p.reason}`).join(' | ')); return; }
-      Aero.close(); const m = putOnMap(icao, id, geo, k); snack(`VAC ${icao} superposée automatiquement (page ${k + 1}, erreur ±${m.rms} m)`, 5000);
+      Aero.close(); const m = putOnMap(icao, id, geo, k);
+      const nbOk = geo.pages.filter(p => p.ok).length;
+      snack(`VAC ${icao} superposée (${geo.pages[k].label}, ±${m.rms} m${nbOk > 1 ? ` · ${nbOk} cartes dispo` : ''})`, 5000);
     } catch (e) { snack('VAC indisponible : ' + (e.message || e) + (navigator.onLine === false ? ' (hors ligne et pas de copie locale)' : ''), 6000); }
     finally { busy = false; }
   }
@@ -161,7 +177,9 @@ const Vac = (() => {
       const { id, r } = await ensure(icao); st = { icao, id, pages: r.pages, page: reg[icao].page, geo: null };
       status(`${r.pages} page(s)${r.cached ? ' · copie locale' : ''}${reg[icao].cycle ? ' · eAIP ' + reg[icao].cycle.replace(/_/g, ' ') : ''} · analyse des graduations…`);
       await page(st.page); thumbs();
-      st.geo = await georef(icao, id); markGeo(); const k = st.geo.pages.findIndex(p => p.ok);
+      st.geo = await georef(icao, id); markGeo();
+      let k = st.geo.pages.findIndex(p => p.ok && /^ATT/i.test(p.label));
+      if (k < 0) k = st.geo.pages.findIndex(p => p.ok);
       if (k >= 0 && !(st.geo.pages[st.page] && st.geo.pages[st.page].ok)) await page(k);   // on affiche d'emblée une page géoréférencée
       status(k >= 0 ? `✓ Carte géoréférencée automatiquement (page ${k + 1}, ±${st.geo.pages[k].model.rms} m) : « Superposer » la place sur la carte` : 'Pas de calage automatique : ' + st.geo.pages.map((p, i) => `p.${i + 1} ${p.reason}`).join(' | '));
     } catch (e) { status('VAC indisponible : ' + (e.message || e) + (navigator.onLine === false ? ' (hors ligne et pas de copie locale)' : '')); }
@@ -196,8 +214,9 @@ const Vac = (() => {
   $('vac-close').onclick = close;
   $('vac-overlay').onclick = () => {   // superposer cette page : automatique si ses graduations ont été lues, sinon calage manuel (code OACI proposé)
     if (!st) return;
-    const g = st.geo && st.geo.pages[st.page]; if (g && g.ok) { const icao = st.icao; close(); Aero.close(); const m = putOnMap(icao, st.id, st.geo, st.page); snack(`VAC ${icao} superposée automatiquement (±${m.rms} m)`, 5000); return; } const iid = `vac-${st.icao}-p${st.page}`; let it = Maps.st.items.find(i => i.id === iid);
-    if (!it) { it = { id: iid, file: st.id, page: st.page, name: `VAC ${st.icao} (p. ${st.page + 1})`, W: st.W, H: st.H, pts: [], model: null, kind: 'vac' }; Maps.st.items.push(it); Maps.save(); renderMaps(); }
+    const g = st.geo && st.geo.pages[st.page]; if (g && g.ok) { const icao = st.icao; close(); Aero.close(); const m = putOnMap(icao, st.id, st.geo, st.page); snack(`VAC ${icao} superposée automatiquement (±${m.rms} m)`, 5000); return; }
+    const iid = `vac-${st.icao}-p${st.page}`; let it = Maps.st.items.find(i => i.id === iid);
+    if (!it) { it = { id: iid, file: st.id, page: st.page, vacGroup: `vac-${st.icao}`, pageLabel: `Page ${st.page + 1}`, name: `VAC ${st.icao} · p.${st.page + 1}`, W: st.W, H: st.H, pts: [], model: null, kind: 'vac' }; Maps.st.items.push(it); Maps.save(); renderMaps(); }
     const icao = st.icao; close(); Aero.close(); calibrate(it, icao);
   };
   return { show, overlay, close, report: () => report, isOpen: () => !$('vacview').hidden };

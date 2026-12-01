@@ -34,7 +34,16 @@ const geo = (id, data) => map.getSource(id).setData(data);
 const BASE = location.origin + location.pathname.replace(/[^/]*$/, '');   // URL absolue (les workers n'acceptent pas les relatives)
 let pendingFit = false;
 let hpV = 0, hpT = -1e9;
-const hudPad = () => { const n = performance.now(); if (n - hpT > 400) { hpT = n; const t = $('tele'); hpV = (window.innerHeight > window.innerWidth && t) ? t.offsetHeight + 24 : 0; } return hpV; };   // le bandeau d'instruments ne doit pas masquer l'avion (mesure mise en cache)
+const hudPad = () => {
+  const n = performance.now();
+  if (n - hpT > 400) {
+    hpT = n;
+    const t = $('tele'), sw = $('vac-switcher');
+    const swH = (sw && !sw.hidden) ? sw.offsetHeight + 12 : 0;
+    hpV = (window.innerHeight > window.innerWidth && t) ? t.offsetHeight + swH + 24 : 0;
+  }
+  return hpV;
+};   // le bandeau d'instruments et le sélecteur VAC ne doivent pas masquer l'avion
 function fitChart() {
   pendingFit = false; if (!meta) return;
   const [w, s, e, n] = meta.bounds, px = (e - w) * .08, py = (n - s) * .08;
@@ -53,15 +62,65 @@ function setOaci(tiles, m) {
   drawAirports(); applyMapTheme();
 }
 let vacShown = true;
+function renderVacSwitcher(activeItem) {
+  const wrap = $('vac-switcher'), pills = $('vac-pills');
+  if (!wrap || !pills) return;
+  const grp = activeItem && (activeItem.vacGroup || (activeItem.id.match(/^(vac-[A-Z0-9]{4})-p\d+/) || [])[1]);
+  const siblings = (vacShown && grp)
+    ? Maps.st.items.filter(i => i.kind === 'vac' && i.model && (i.vacGroup === grp || i.id.startsWith(grp + '-p'))).sort((a, b) => (a.page || 0) - (b.page || 0))
+    : [];
+  if (siblings.length <= 1) {
+    if (!wrap.hidden) { wrap.hidden = true; hpT = -1e9; }
+    return;
+  }
+  if (wrap.hidden) { wrap.hidden = false; hpT = -1e9; }
+  pills.innerHTML = siblings.map(s => {
+    const on = s.id === activeItem.id;
+    const lbl = s.pageLabel || `Page ${(s.page || 0) + 1}`;
+    return `<button type="button" class="${on ? 'on' : ''}" role="tab" aria-selected="${on}" data-id="${s.id}">
+      <svg viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+      <span>${lbl}</span>
+    </button>`;
+  }).join('');
+  pills.querySelectorAll('button').forEach(b => b.onclick = () => {
+    const target = Maps.st.items.find(i => i.id === b.dataset.id);
+    if (target && target.id !== Maps.st.vac) {
+      if (navigator.vibrate) navigator.vibrate(10);
+      activate(target, true);
+    }
+  });
+}
+
+// Swipe gauche/droite sur la pilule Material 3 pour basculer entre les cartes de la VAC
+(() => {
+  const wrap = $('vac-switcher'); if (!wrap) return;
+  let x0 = 0, y0 = 0;
+  wrap.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  wrap.addEventListener('touchend', e => {
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    if (Math.abs(dx) < 36 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    const btns = [...$('vac-pills').querySelectorAll('button')], cur = btns.findIndex(b => b.classList.contains('on'));
+    const next = btns[cur + (dx < 0 ? 1 : -1)];
+    if (next) next.click();
+  }, { passive: true });
+})();
+
 function loadVac() {   // carte d'aérodrome (VAC) par-dessus la carte OACI
   if (!map || !map.getSource || !map.getSource('airports')) return;
   if (map.getLayer('vac')) map.removeLayer('vac'); if (map.getSource('vac')) map.removeSource('vac');
-  const it = Maps.vacItem(); $('btn-vac').style.display = it ? 'grid' : 'none'; if (!it) return;
+  const it = Maps.vacItem(); $('btn-vac').style.display = it ? 'grid' : 'none';
+  renderVacSwitcher(it);
+  if (!it) return;
   let m; try { m = modelMeta(it.model); } catch { return; }
   map.addSource('vac', { type: 'raster', tileSize: 512, minzoom: m.minzoom, maxzoom: m.maxzoom, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
   map.addLayer({ id: 'vac', type: 'raster', source: 'vac', layout: { visibility: vacShown ? 'visible' : 'none' }, paint: { 'raster-opacity': Maps.st.vacOpacity ?? 0.85, 'raster-fade-duration': 0 } }, 'airports');
 }
-$('btn-vac').onclick = () => { vacShown = !vacShown; if (map.getLayer('vac')) map.setLayoutProperty('vac', 'visibility', vacShown ? 'visible' : 'none'); $('btn-vac').classList.toggle('on', vacShown); };
+$('btn-vac').onclick = () => {
+  vacShown = !vacShown;
+  if (map.getLayer('vac')) map.setLayoutProperty('vac', 'visibility', vacShown ? 'visible' : 'none');
+  $('btn-vac').classList.toggle('on', vacShown);
+  renderVacSwitcher(Maps.vacItem());
+};
 async function loadActiveMap() {
   const it = Maps.active();
   if (it && it.model && PdfMap) return setOaci(`pdfmap://${it.id}/{z}/{x}/{y}`, Maps.metaFor(it));

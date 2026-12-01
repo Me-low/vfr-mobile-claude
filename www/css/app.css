@@ -76,6 +76,20 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;margin:0;cu
  #tele{width:min(380px,60%)}
 }
 
+/* Sélecteur de pages VAC superposées (Material 3 Segmented Button) */
+.m3-seg-wrap{align-self:center;max-width:100%}
+.m3-seg-wrap[hidden]{display:none}
+.m3-seg{display:inline-flex;align-items:center;padding:4px;gap:4px;border-radius:999px;background:var(--md-surface-hi);border:1px solid var(--md-outline-variant);box-shadow:var(--elev);overflow-x:auto;max-width:100%;scrollbar-width:none}
+.m3-seg::-webkit-scrollbar{display:none}
+.m3-seg button{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 16px;border-radius:999px;font:500 13px/18px Roboto,system-ui,sans-serif;letter-spacing:.1px;color:var(--md-on-surface-variant);white-space:nowrap;transition:background .18s cubic-bezier(.2,0,0,1),color .18s,transform .1s}
+.m3-seg button:active{transform:scale(.96)}
+.m3-seg button.on{background:var(--md-secondary-container);color:var(--md-on-secondary-container);font-weight:600}
+.m3-seg button svg{width:16px;height:16px;display:none}
+.m3-seg button.on svg{display:block}
+@media (orientation:landscape){
+  .m3-seg-wrap{position:absolute;left:50%;bottom:0;transform:translateX(-50%);max-width:calc(100% - 120px)}
+}
+
 /* Prévol */
 #out{margin:0 16px 12px}#out:not(:empty){background:var(--md-surface-c);border-radius:16px;padding:12px 16px}
 #out table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
