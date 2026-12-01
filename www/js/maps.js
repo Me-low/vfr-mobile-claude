@@ -93,7 +93,7 @@ let cmap = null, cit = null, cpts = [], cmarks = [];
 const pdfLL = (x, y) => new maplibregl.MercatorCoordinate(CM0 + x * CK, CM0 + y * CK, 0).toLngLat();
 async function calibrate(it, hint) {
   cit = it; if (hint) $('c-pos').value = hint; cpts = (it.pts || []).slice(); $('calib').hidden = false; $('c-info').textContent = 'Chargement de la carte…';
-  const r = await PdfMap.preview({ id: it.file || it.id, page: it.page || 0, maxPx: 2600 });
+  const r = await PdfMap.preview({ id: it.file || it.id, page: it.page || 0, maxPx: 4500 });
   if (r.W) { it.W = r.W; it.H = r.H; }
   const tl = pdfLL(0, 0), tr = pdfLL(it.W, 0), br = pdfLL(it.W, it.H), bl = pdfLL(0, it.H);
   if (cmap) cmap.remove();

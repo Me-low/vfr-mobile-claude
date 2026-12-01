@@ -137,7 +137,6 @@ const Ota = (() => {
     init();
   }
 
-  // Vérification automatique silencieuse 2,5 s après le démarrage
   setTimeout(() => check(false), 2500);
 
   return { check, getBaseUrl, setBaseUrl, status: () => statusTxt };
