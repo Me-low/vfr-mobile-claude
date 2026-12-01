@@ -1,9 +1,14 @@
-name: Build APK
+name: Build APK & OTA Web
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
 
 jobs:
   build:
@@ -22,6 +27,37 @@ jobs:
 
       - name: Installer les dépendances
         run: npm install
+
+      - name: Générer le manifeste OTA (ota.json) dans www/
+        run: |
+          python3 - <<'PY'
+          import os, json, hashlib, subprocess
+
+          sha = subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD']).decode().strip()
+          files = {}
+          for root, _, names in os.walk('www'):
+              for n in sorted(names):
+                  if n == 'ota.json':
+                      continue
+                  p = os.path.join(root, n)
+                  rel = os.path.relpath(p, 'www').replace('\\', '/')
+                  h = hashlib.sha256(open(p, 'rb').read()).hexdigest()[:16]
+                  files[rel] = h
+
+          manifest = {
+              'version': sha,
+              'builtAt': subprocess.check_output(['date', '-u', '+%Y-%m-%dT%H:%M:%SZ']).decode().strip(),
+              'files': files
+          }
+          with open('www/ota.json', 'w', encoding='utf-8') as f:
+              json.dump(manifest, f, indent=2)
+          print(f'OTA manifest generated: {sha} ({len(files)} files)')
+          PY
+
+      - name: Préparer l'artefact GitHub Pages (OTA)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: www
 
       - name: Générer le projet Android s'il n'existe pas
         run: |
@@ -58,4 +94,15 @@ jobs:
         with:
           name: vfr-mobile-debug
           path: android/app/build/outputs/apk/debug/*.apk
+
+  deploy-ota:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Déployer www/ sur GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
 
