@@ -1,6 +1,6 @@
 package fr.vfr.pdfmap;
 
-/** Reprojection Web Mercator avec upscale bicubique Catmull-Rom + accentuation (sharpening) et VAC pleine résolution sans LOD. */
+/** Reprojection Web Mercator (tuiles 1024 px et image VAC pleine résolution sans LOD). Pur Java, sans Android. */
 final class TileWarp {
     static final double A = 6378137.0, E = 0.0818191908426;
     static final int TS = 1024, N = 32, STEP = TS / N;
@@ -87,13 +87,11 @@ final class TileWarp {
         return x1 > x0 + 0.5 && y1 > y0 + 0.5;
     }
 
-    /** Pixels par point PDF : plafonné à 8 px/pt (576 DPI) pour la source OACI afin de privilégier l'upscale bicubique net et rapide. */
+    /** Pixels par point PDF à utiliser pour rendre la zone source (pleine finesse vectorielle + LOD upscale). */
     double regionScale(int z) {
-        double maxSc = (inv == null) ? 8.0 : 18.0;
-        double maxDim = (inv == null) ? 2200.0 : 4600.0;
-        double sc = Math.min(maxSc, Math.max(0.05, mPerPt() / outM(z, latC) * 1.35));
+        double sc = Math.min(24.0, Math.max(0.05, mPerPt() / outM(z, latC) * 1.5));
         double dim = Math.max(x1 - x0, y1 - y0) * sc;
-        return dim > maxDim ? sc * maxDim / dim : sc;
+        return dim > 3800 ? sc * 3800 / dim : sc;
     }
 
     /** Emprise géographique [west, south, east, north] du cadre de découpe [cx0, cy0, cx1, cy1]. */
@@ -115,87 +113,7 @@ final class TileWarp {
         return new double[] { west, south, east, north };
     }
 
-    private static int clamp8(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
-
-    /** Échantillonnage bicubique Catmull-Rom (préserve les contours fins sans adoucissement bilinéaire). */
-    private static int sampleBicubic(int[] src, int sw, int sh, double sx, double sy) {
-        int ix = (int) Math.floor(sx), iy = (int) Math.floor(sy);
-        double fx = sx - ix, fy = sy - iy;
-        double fx2 = fx * fx, fx3 = fx2 * fx;
-        double fy2 = fy * fy, fy3 = fy2 * fy;
-
-        double wx0 = -0.5 * fx3 + fx2 - 0.5 * fx;
-        double wx1 = 1.5 * fx3 - 2.5 * fx2 + 1.0;
-        double wx2 = -1.5 * fx3 + 2.0 * fx2 + 0.5 * fx;
-        double wx3 = 0.5 * fx3 - 0.5 * fx2;
-
-        double wy0 = -0.5 * fy3 + fy2 - 0.5 * fy;
-        double wy1 = 1.5 * fy3 - 2.5 * fy2 + 1.0;
-        double wy2 = -1.5 * fy3 + 2.0 * fy2 + 0.5 * fy;
-        double wy3 = 0.5 * fy3 - 0.5 * fy2;
-
-        int w1 = sw - 1, h1 = sh - 1;
-        int x0 = Math.max(0, Math.min(w1, ix - 1)), x1 = Math.max(0, Math.min(w1, ix));
-        int x2 = Math.max(0, Math.min(w1, ix + 1)), x3 = Math.max(0, Math.min(w1, ix + 2));
-        int y0 = Math.max(0, Math.min(h1, iy - 1)), y1 = Math.max(0, Math.min(h1, iy));
-        int y2 = Math.max(0, Math.min(h1, iy + 1)), y3 = Math.max(0, Math.min(h1, iy + 2));
-
-        int r0 = y0 * sw, r1 = y1 * sw, r2 = y2 * sw, r3 = y3 * sw;
-        int p00 = src[r0 + x0], p10 = src[r0 + x1], p20 = src[r0 + x2], p30 = src[r0 + x3];
-        int p01 = src[r1 + x0], p11 = src[r1 + x1], p21 = src[r1 + x2], p31 = src[r1 + x3];
-        int p02 = src[r2 + x0], p12 = src[r2 + x1], p22 = src[r2 + x2], p32 = src[r2 + x3];
-        int p03 = src[r3 + x0], p13 = src[r3 + x1], p23 = src[r3 + x2], p33 = src[r3 + x3];
-
-        int out = 0xFF000000;
-        for (int sh2 = 16; sh2 >= 0; sh2 -= 8) {
-            double row0 = ((p00 >> sh2) & 255) * wx0 + ((p10 >> sh2) & 255) * wx1 + ((p20 >> sh2) & 255) * wx2 + ((p30 >> sh2) & 255) * wx3;
-            double row1 = ((p01 >> sh2) & 255) * wx0 + ((p11 >> sh2) & 255) * wx1 + ((p21 >> sh2) & 255) * wx2 + ((p31 >> sh2) & 255) * wx3;
-            double row2 = ((p02 >> sh2) & 255) * wx0 + ((p12 >> sh2) & 255) * wx1 + ((p22 >> sh2) & 255) * wx2 + ((p32 >> sh2) & 255) * wx3;
-            double row3 = ((p03 >> sh2) & 255) * wx0 + ((p13 >> sh2) & 255) * wx1 + ((p23 >> sh2) & 255) * wx2 + ((p33 >> sh2) & 255) * wx3;
-            int val = (int) Math.round(row0 * wy0 + row1 * wy1 + row2 * wy2 + row3 * wy3);
-            out |= clamp8(val) << sh2;
-        }
-        return out;
-    }
-
-    /** Masque flou (Unsharp Mask) sans halo sur les bords transparents pour rendre textes et tracés nets après upscale. */
-    private static int[] sharpen(int[] img, int w, int h, double amount) {
-        if (amount <= 0.01 || w < 3 || h < 3) return img;
-        int[] out = new int[w * h];
-        System.arraycopy(img, 0, out, 0, w);
-        System.arraycopy(img, (h - 1) * w, out, (h - 1) * w, w);
-        for (int y = 1; y < h - 1; y++) {
-            int row = y * w;
-            out[row] = img[row];
-            out[row + w - 1] = img[row + w - 1];
-            for (int x = 1; x < w - 1; x++) {
-                int idx = row + x;
-                int c = img[idx];
-                if ((c >>> 24) == 0) continue;
-                int p00 = img[idx - w - 1], p10 = img[idx - w], p20 = img[idx - w + 1];
-                int p01 = img[idx - 1],                         p21 = img[idx + 1];
-                int p02 = img[idx + w - 1], p12 = img[idx + w], p22 = img[idx + w + 1];
-                if (((p00 & p10 & p20 & p01 & p21 & p02 & p12 & p22) >>> 24) == 0) {
-                    out[idx] = c;
-                    continue;
-                }
-                int res = 0xFF000000;
-                for (int sh2 = 16; sh2 >= 0; sh2 -= 8) {
-                    int cc = (c >> sh2) & 255;
-                    int blur = (((p00 >> sh2) & 255) + 2 * ((p10 >> sh2) & 255) + ((p20 >> sh2) & 255)
-                              + 2 * ((p01 >> sh2) & 255) + 4 * cc + 2 * ((p21 >> sh2) & 255)
-                              + ((p02 >> sh2) & 255) + 2 * ((p12 >> sh2) & 255) + ((p22 >> sh2) & 255)) >> 4;
-                    int diff = cc - blur;
-                    int v = Math.abs(diff) > 2 ? (int) Math.round(cc + amount * diff) : cc;
-                    res |= clamp8(v) << sh2;
-                }
-                out[idx] = res;
-            }
-        }
-        return out;
-    }
-
-    /** Reprojette l'intégralité du cadre VAC [cx0, cy0, cx1, cy1] en une seule image Web Mercator ultra-nette (sans LOD). */
+    /** Reprojette l'intégralité du cadre VAC [cx0, cy0, cx1, cy1] en une seule image Web Mercator pleine qualité (sans LOD). */
     int[] warpFullImage(int[] src, int sw, int sh, double sc, double[] bounds, int outW, int outH) {
         int[] out = new int[outW * outH];
         int w1 = sw - 1, h1 = sh - 1;
@@ -213,13 +131,22 @@ final class TileWarp {
                 if (X < cx0 || Y < cy0 || X > cx1 || Y > cy1) continue;
                 double sx = Math.min(w1, Math.max(0, (X - cx0) * sc - 0.5));
                 double sy = Math.min(h1, Math.max(0, (Y - cy0) * sc - 0.5));
-                out[py * outW + px] = sampleBicubic(src, sw, sh, sx, sy);
+                int ix = (int) sx, iy = (int) sy, jx = Math.min(w1, ix + 1), jy = Math.min(h1, iy + 1);
+                double gx = sx - ix, gy = sy - iy;
+                int p00 = src[iy * sw + ix], p10 = src[iy * sw + jx], p01 = src[jy * sw + ix], p11 = src[jy * sw + jx];
+                int r = 0;
+                for (int sh2 = 16; sh2 >= 0; sh2 -= 8) {
+                    double val = ((p00 >> sh2) & 255) * (1 - gx) * (1 - gy) + ((p10 >> sh2) & 255) * gx * (1 - gy)
+                               + ((p01 >> sh2) & 255) * (1 - gx) * gy + ((p11 >> sh2) & 255) * gx * gy;
+                    r |= ((int) Math.round(val) & 255) << sh2;
+                }
+                out[py * outW + px] = 0xFF000000 | r;
             }
         }
-        return sharpen(out, outW, outH, 0.35);
+        return out;
     }
 
-    /** src : pixels ARGB de la zone [x0,x1]x[y0,y1] rendue à l'échelle sc. Renvoie la tuile ARGB upscalée et accentuée. */
+    /** src : pixels ARGB de la zone [x0,x1]x[y0,y1] rendue à l'échelle sc. Renvoie la tuile ARGB (transparente hors page). */
     int[] warp(int[] src, int sw, int sh, double sc) {
         int[] out = new int[TS * TS];
         int w1 = sw - 1, h1 = sh - 1;
@@ -232,9 +159,18 @@ final class TileWarp {
                 double Y = (ny[a] * (1 - fx) + ny[b] * fx) * (1 - fy) + (ny[c] * (1 - fx) + ny[d] * fx) * fy;
                 if (X < cx0 || Y < cy0 || X > cx1 || Y > cy1) continue;   // hors du cadre de la carte : transparent
                 double sx = Math.min(w1, Math.max(0, (X - x0) * sc - .5)), sy = Math.min(h1, Math.max(0, (Y - y0) * sc - .5));
-                out[py * TS + px] = sampleBicubic(src, sw, sh, sx, sy);
+                int ix = (int) sx, iy = (int) sy, jx = Math.min(w1, ix + 1), jy = Math.min(h1, iy + 1);
+                double gx = sx - ix, gy = sy - iy;
+                int p00 = src[iy * sw + ix], p10 = src[iy * sw + jx], p01 = src[jy * sw + ix], p11 = src[jy * sw + jx];
+                int r = 0;
+                for (int sh2 = 16; sh2 >= 0; sh2 -= 8) {
+                    double val = ((p00 >> sh2) & 255) * (1 - gx) * (1 - gy) + ((p10 >> sh2) & 255) * gx * (1 - gy)
+                               + ((p01 >> sh2) & 255) * (1 - gx) * gy + ((p11 >> sh2) & 255) * gx * gy;
+                    r |= ((int) Math.round(val) & 255) << sh2;
+                }
+                out[py * TS + px] = 0xFF000000 | r;
             }
         }
-        return sharpen(out, TS, TS, inv == null ? 0.72 : 0.40);
+        return out;
     }
 }

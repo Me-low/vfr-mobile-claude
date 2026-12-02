@@ -35,7 +35,7 @@ import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Import d'un PDF de carte + rendu de tuiles Web Mercator upscalées nettes et VAC pleine résolution sans LOD. */
+/** Import d'un PDF de carte + rendu de tuiles Web Mercator haute définition et VAC pleine résolution sans LOD. */
 @CapacitorPlugin(name = "PdfMap")
 public class PdfMapPlugin extends Plugin {
     private static class Doc { ParcelFileDescriptor pfd; PdfRenderer r; PdfRenderer.Page page; double W, H; int pages, cur = -1; }
@@ -44,16 +44,8 @@ public class PdfMapPlugin extends Plugin {
     private final Object lock = new Object();
 
     private File mapDir(String id) { return new File(getContext().getFilesDir(), "maps/" + id); }
-    private File tileDir(String id) { return new File(getContext().getCacheDir(), "tiles_uhd_v2/" + id); }
-    private File vacDir(String id) { return new File(getContext().getCacheDir(), "vac_full_v2/" + id); }
-
-    private void clearOldCaches(String id) {
-        deleteRec(tileDir(id));
-        deleteRec(vacDir(id));
-        deleteRec(new File(getContext().getCacheDir(), "tiles_uhd/" + id));
-        deleteRec(new File(getContext().getCacheDir(), "vac_full/" + id));
-        deleteRec(new File(getContext().getCacheDir(), "tiles_hd/" + id));
-    }
+    private File tileDir(String id) { return new File(getContext().getCacheDir(), "tiles_uhd/" + id); }
+    private File vacDir(String id) { return new File(getContext().getCacheDir(), "vac_full/" + id); }
 
     private Doc open(String id) throws IOException {
         Doc d = docs.get(id);
@@ -194,13 +186,13 @@ public class PdfMapPlugin extends Plugin {
         return w;
     }
 
-    /** Rend la carte VAC complète en une seule image Web Mercator haute résolution (jusqu'à 4608 px, zéro LOD). */
+    /** Rend la carte VAC complète en une seule image Web Mercator haute qualité (zéro LOD). */
     @PluginMethod
     public void vacImage(PluginCall call) {
         try {
             String id = call.getString("id");
             int pg = call.getInt("page", 0);
-            int maxPx = Math.min(4608, Math.max(1024, call.getInt("maxPx", 4096)));
+            int maxPx = Math.min(3600, Math.max(1024, call.getInt("maxPx", 3200)));
             File dir = vacDir(id);
             File imgFile = new File(dir, "p" + pg + ".webp");
             File metaFile = new File(dir, "p" + pg + ".json");
@@ -227,44 +219,32 @@ public class PdfMapPlugin extends Plugin {
                 double myN = Math.log(Math.tan(Math.PI / 4 + Math.toRadians(bounds[3]) / 2));
                 double myS = Math.log(Math.tan(Math.PI / 4 + Math.toRadians(bounds[1]) / 2));
                 double ratio = (Math.toRadians(bounds[2] - bounds[0])) / Math.max(1e-12, myN - myS);
+                int outW, outH;
+                if (ratio >= 1.0) { outW = maxPx; outH = Math.max(64, (int) Math.round(maxPx / ratio)); }
+                else { outH = maxPx; outW = Math.max(64, (int) Math.round(maxPx * ratio)); }
 
-                byte[] bytes = null;
-                int targetMax = maxPx;
-                for (int attempt = 0; attempt < 2 && bytes == null; attempt++) {
-                    try {
-                        int outW, outH;
-                        if (ratio >= 1.0) { outW = targetMax; outH = Math.max(64, (int) Math.round(targetMax / ratio)); }
-                        else { outH = targetMax; outW = Math.max(64, (int) Math.round(targetMax * ratio)); }
+                double cw = Math.max(1, w.cx1 - w.cx0), ch = Math.max(1, w.cy1 - w.cy0);
+                double sc = Math.min(14.0, Math.max(2.0, (maxPx * 1.15) / Math.max(cw, ch)));
+                if (Math.max(cw, ch) * sc > 3800) sc = 3800.0 / Math.max(cw, ch);
+                int bw = Math.max(1, (int) Math.ceil(cw * sc)), bh = Math.max(1, (int) Math.ceil(ch * sc));
 
-                        double cw = Math.max(1, w.cx1 - w.cx0), ch = Math.max(1, w.cy1 - w.cy0);
-                        double srcCap = targetMax + 512.0;
-                        double sc = Math.min(18.0, Math.max(2.0, (targetMax * 1.15) / Math.max(cw, ch)));
-                        if (Math.max(cw, ch) * sc > srcCap) sc = srcCap / Math.max(cw, ch);
-                        int bw = Math.max(1, (int) Math.ceil(cw * sc)), bh = Math.max(1, (int) Math.ceil(ch * sc));
+                Bitmap src = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                src.eraseColor(Color.WHITE);
+                Matrix m = new Matrix();
+                m.setScale((float) sc, (float) sc);
+                m.postTranslate((float) (-w.cx0 * sc), (float) (-w.cy0 * sc));
+                d.page.render(src, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                int[] px = new int[bw * bh];
+                src.getPixels(px, 0, bw, 0, 0, bw, bh);
+                src.recycle();
 
-                        Bitmap src = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-                        src.eraseColor(Color.WHITE);
-                        Matrix m = new Matrix();
-                        m.setScale((float) sc, (float) sc);
-                        m.postTranslate((float) (-w.cx0 * sc), (float) (-w.cy0 * sc));
-                        d.page.render(src, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                        int[] px = new int[bw * bh];
-                        src.getPixels(px, 0, bw, 0, 0, bw, bh);
-                        src.recycle();
-
-                        int[] out = w.warpFullImage(px, bw, bh, sc, bounds, outW, outH);
-                        Bitmap tb = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
-                        tb.setPixels(out, 0, outW, 0, 0, outW, outH);
-                        ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                        tb.compress(Bitmap.CompressFormat.WEBP, 96, bo);
-                        tb.recycle();
-                        bytes = bo.toByteArray();
-                    } catch (OutOfMemoryError oom) {
-                        System.gc();
-                        targetMax = 2600;
-                    }
-                }
-                if (bytes == null) { call.reject("Mémoire insuffisante pour la VAC"); return; }
+                int[] out = w.warpFullImage(px, bw, bh, sc, bounds, outW, outH);
+                Bitmap tb = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+                tb.setPixels(out, 0, outW, 0, 0, outW, outH);
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                tb.compress(Bitmap.CompressFormat.WEBP, 96, bo);
+                tb.recycle();
+                byte[] bytes = bo.toByteArray();
 
                 dir.mkdirs();
                 try (FileOutputStream fo = new FileOutputStream(imgFile)) { fo.write(bytes); }
@@ -370,7 +350,8 @@ public class PdfMapPlugin extends Plugin {
                 File tmp = new File(dir, "map.pdf.tmp");
                 try (FileOutputStream fo = new FileOutputStream(tmp)) { fo.write(data); }
                 if (!tmp.renameTo(pdf)) { call.reject("Écriture du PDF impossible"); return; }
-                clearOldCaches(id);
+                deleteRec(tileDir(id));
+                deleteRec(vacDir(id));
             }
             Doc d;
             synchronized (lock) { closeDoc(id); d = open(id); }
@@ -406,7 +387,8 @@ public class PdfMapPlugin extends Plugin {
     @PluginMethod
     public void clear(PluginCall call) {
         String id = call.getString("id");
-        clearOldCaches(id);
+        deleteRec(tileDir(id));
+        deleteRec(vacDir(id));
         call.resolve();
     }
 
@@ -415,7 +397,8 @@ public class PdfMapPlugin extends Plugin {
         String id = call.getString("id");
         synchronized (lock) { closeDoc(id); }
         deleteRec(mapDir(id));
-        clearOldCaches(id);
+        deleteRec(tileDir(id));
+        deleteRec(vacDir(id));
         call.resolve();
     }
 
