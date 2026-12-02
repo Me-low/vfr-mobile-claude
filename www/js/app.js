@@ -25,7 +25,7 @@ function refresh() {
 }
 const throttled = () => { const t = Date.now(); if (t - lastRefresh > 100) { lastRefresh = t; refresh(); } };
 
-// ---------- Carte GPU (MapLibre GL, tuiles Web Mercator 512 px) ----------
+// ---------- Carte GPU (MapLibre GL, tuiles Web Mercator 1024 px HD) ----------
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const line = c => ({ type: 'FeatureCollection', features: c.length > 1 ? [{ type: 'Feature', geometry: { type: 'LineString', coordinates: c } }] : [] });
 let meta, trailC = [], fix = null, shownPos = null, lastFixLine = 0;
@@ -47,7 +47,7 @@ const hudPad = () => {
 function fitChart() {
   pendingFit = false; if (!meta) return;
   const [w, s, e, n] = meta.bounds, px = (e - w) * .08, py = (n - s) * .08;
-  map.setMaxBounds(null); map.setMinZoom(0); map.setMaxZoom(meta.maxzoom + 2.5);
+  map.setMaxBounds(null); map.setMinZoom(0); map.setMaxZoom(19);
   map.fitBounds(meta.bounds, { padding: { top: 10, left: 10, right: 10, bottom: hudPad() + 10 }, animate: false });
   map.setMinZoom(Math.max(0, map.getZoom() - 0.8));
   map.setMaxBounds([[w - px, s - py], [e + px, n + py]]);       // impossible de sortir de la carte
@@ -56,7 +56,10 @@ function setOaci(tiles, m) {
   meta = m; $('hint').hidden = true;
   if (map.getLayer('oaci')) map.removeLayer('oaci');
   if (map.getSource('oaci')) map.removeSource('oaci');
-  map.addSource('oaci', { type: 'raster', tileSize: m.tileSize, minzoom: m.minzoom, maxzoom: m.maxzoom, bounds: m.bounds, tiles: [tiles] });
+  const isPdf = tiles.startsWith('pdfmap://');
+  const oaciMaxZ = isPdf ? Math.max(m.maxzoom || 12, 16) : m.maxzoom;
+  const oaciTileSz = isPdf ? 512 : m.tileSize;
+  map.addSource('oaci', { type: 'raster', tileSize: oaciTileSz, minzoom: m.minzoom, maxzoom: oaciMaxZ, bounds: m.bounds, tiles: [tiles] });
   map.addLayer({ id: 'oaci', type: 'raster', source: 'oaci', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, map.getLayer('vac') ? 'vac' : 'airports');
   if ($('maprot').style.display === 'none') pendingFit = true; else fitChart();
   drawAirports(); applyMapTheme();
@@ -105,15 +108,32 @@ function renderVacSwitcher(activeItem) {
   }, { passive: true });
 })();
 
-function loadVac() {   // carte d'aérodrome (VAC) par-dessus la carte OACI
+async function loadVac() {   // carte d'aérodrome (VAC) par-dessus la carte OACI : pleine qualité permanente sans LOD
   if (!map || !map.getSource || !map.getSource('airports')) return;
-  if (map.getLayer('vac')) map.removeLayer('vac'); if (map.getSource('vac')) map.removeSource('vac');
+  if (map.getLayer('vac')) map.removeLayer('vac');
+  if (map.getSource('vac')) map.removeSource('vac');
   const it = Maps.vacItem(); $('btn-vac').style.display = it ? 'grid' : 'none';
   renderVacSwitcher(it);
   if (!it) return;
+  const targetId = it.id;
   let m; try { m = modelMeta(it.model); } catch { return; }
-  map.addSource('vac', { type: 'raster', tileSize: 1024, minzoom: m.minzoom, maxzoom: m.maxzoom, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
-  map.addLayer({ id: 'vac', type: 'raster', source: 'vac', layout: { visibility: vacShown ? 'visible' : 'none' }, paint: { 'raster-opacity': Maps.st.vacOpacity ?? 0.85, 'raster-fade-duration': 0 } }, 'airports');
+  const vis = vacShown ? 'visible' : 'none';
+  const op = Maps.st.vacOpacity ?? 0.85;
+  if (PdfMap && PdfMap.vacImage) {
+    try {
+      const img = await PdfMap.vacImage({ id: it.file || it.id, page: it.page || 0, model: it.model, maxPx: 3200 });
+      if (Maps.vacItem()?.id !== targetId) return;
+      if (map.getLayer('vac')) map.removeLayer('vac');
+      if (map.getSource('vac')) map.removeSource('vac');
+      const [w, s, e, n] = img.bounds;
+      map.addSource('vac', { type: 'image', url: 'data:image/webp;base64,' + img.data, coordinates: [[w, n], [e, n], [e, s], [w, s]] });
+      map.addLayer({ id: 'vac', type: 'raster', source: 'vac', layout: { visibility: vis }, paint: { 'raster-opacity': op, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, 'airports');
+      return;
+    } catch { }
+  }
+  const vacZ = Math.max(m.maxzoom || 15, 16);
+  map.addSource('vac', { type: 'raster', tileSize: 512, minzoom: vacZ, maxzoom: vacZ, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
+  map.addLayer({ id: 'vac', type: 'raster', source: 'vac', layout: { visibility: vis }, paint: { 'raster-opacity': op, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, 'airports');
 }
 $('btn-vac').onclick = () => {
   vacShown = !vacShown;
@@ -298,7 +318,7 @@ async function planRoute() {
     geo('route', line(c));
     geo('routepts', { type: 'FeatureCollection', features: c.map(p => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: p } })) });
     const lo = c.map(p => p[0]), la = c.map(p => p[1]);
-    map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: 60, maxZoom: meta.maxzoom });
+    map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: 60, maxZoom: Math.max(meta.maxzoom, 15) });
     follow = false; $('btn-follow').classList.remove('on'); }
 }
 $('btn-go').onclick = planRoute;
@@ -334,13 +354,11 @@ async function applyInsets() {
 window.addEventListener('resize', () => setTimeout(applyInsets, 250));
 if (screen.orientation) screen.orientation.addEventListener('change', () => setTimeout(applyInsets, 400));
 
-// Carte en mode sombre : fond de page et luminosité réduite pour limiter l'éblouissement
+// Carte en mode sombre : fond adapté sans assombrir les tuiles OACI / VAC
 function applyMapTheme() {
   if (!map || !map.getLayer || !map.getLayer('oaci')) return;
-  try {
-    map.setPaintProperty('oaci', 'raster-brightness-max', 1);
-    map.setPaintProperty('bg', 'background-color', getComputedStyle(document.documentElement).getPropertyValue('--md-surface-highest').trim() || '#e2e2e9');
-  } catch { }
+  try { map.setPaintProperty('oaci', 'raster-brightness-max', 1);
+    map.setPaintProperty('bg', 'background-color', getComputedStyle(document.documentElement).getPropertyValue('--md-surface-highest').trim() || '#e2e2e9'); } catch { }
 }
 window.addEventListener('themechange', applyMapTheme);
 
