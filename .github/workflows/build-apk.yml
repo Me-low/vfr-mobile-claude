@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -89,11 +89,23 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Publier l'APK
+      - name: Publier l'APK en artefact
         uses: actions/upload-artifact@v4
         with:
           name: vfr-mobile-debug
           path: android/app/build/outputs/apk/debug/*.apk
+
+      - name: Générer le nom de version
+        id: version
+        run: echo "tag=v$(date +'%Y.%m.%d')-${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
+
+      - name: Créer une Release GitHub avec l'APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Release ${{ steps.version.outputs.tag }}
+          files: android/app/build/outputs/apk/debug/*.apk
+          generate_release_notes: true
 
   deploy-ota:
     needs: build
@@ -105,4 +117,3 @@ jobs:
       - name: Déployer www/ sur GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-
