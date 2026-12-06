@@ -122,6 +122,17 @@ const VacGeo = (() => {
     }
     return out;
   }
+  function ascii85(raw) {   // filtre ASCII85Decode
+    const out = []; let g = [], i = 0;
+    for (; i < raw.length; i++) {
+      const c = raw[i]; if (c === 126) break; if (isWs(c)) continue;
+      if (c === 122 && !g.length) { out.push(0, 0, 0, 0); continue; }
+      if (c < 33 || c > 117) continue; g.push(c - 33);
+      if (g.length === 5) { let v = 0; for (const d of g) v = v * 85 + d; out.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255); g = []; }
+    }
+    if (g.length > 1) { const n = g.length; while (g.length < 5) g.push(84); let v = 0; for (const d of g) v = v * 85 + d; const b = [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]; for (let k = 0; k < n - 1; k++) out.push(b[k]); }
+    return Uint8Array.from(out);
+  }
   function streamData(doc, o) {
     if (!o || !o.stream) return null; if (o.dec !== undefined) return o.dec;
     let raw = doc.bytes.subarray(o.stream.start, o.stream.end); const d = o.val;
@@ -129,6 +140,7 @@ const VacGeo = (() => {
     if (!Array.isArray(parms)) parms = [parms]; else parms = parms.map(x => deref(doc, x));
     for (let i = 0; i < f.length; i++) {
       if (f[i] === 'FlateDecode' || f[i] === 'Fl') { raw = inflate(raw); const pm = parms[i]; if (pm instanceof Dict) { pm.doc = doc; raw = predictor(raw, pm); } }
+      else if (f[i] === 'ASCII85Decode' || f[i] === 'A85') raw = ascii85(raw);
       else if (f[i] === 'ASCIIHexDecode') { const t = latin1(raw).replace(/[^0-9a-fA-F]/g, ''); const a = new Uint8Array(t.length >> 1); for (let k = 0; k < a.length; k++) a[k] = parseInt(t.substr(k * 2, 2), 16); raw = a; }
       else { o.dec = null; return null; }   // image ou filtre non pris en charge
     }

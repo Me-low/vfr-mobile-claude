@@ -31,7 +31,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;margin:0;cu
 
 /* Écrans */
 .screen{position:absolute;inset:0}
-#prevol,#mapsui,#setui{display:none;overflow:auto;overscroll-behavior:contain;padding-bottom:96px}
+#prevol,#briefui,#mapsui,#setui{display:none;overflow:auto;overscroll-behavior:contain;padding-bottom:96px}
 .appbar{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:8px;background:var(--md-surface);padding:20px 16px 12px}
 .appbar h1{margin:0;font:400 28px/36px Roboto,system-ui,sans-serif;flex:1}
 .appbar.small{position:static;padding:8px 12px;gap:4px}.appbar.small h1{font:400 22px/28px Roboto,system-ui,sans-serif}

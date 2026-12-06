@@ -117,7 +117,11 @@ const Vac = (() => {
   let vmap = null, st = null, busy = false, report = '';
   async function ensure(icao) {   // PDF de la VAC : téléchargé (ou copie locale du cycle) -> { id, r }
     const cyc = AirDB.airac().id, id = `vac-${icao}-${cyc}`, old = reg[icao];
-    if (old && old.id !== id) { try { await PdfMap.remove({ id: old.id }); } catch { } delete reg[icao]; }
+    if (old && old.id !== id) {
+      try { await PdfMap.remove({ id: old.id }); } catch { } delete reg[icao];
+      Maps.st.items = Maps.st.items.filter(i => i.file !== old.id);   // cartes VAC de l'ancien cycle : leur PDF n'existe plus
+      if (!Maps.st.items.some(i => i.id === Maps.st.vac)) Maps.st.vac = null; Maps.save(); renderMaps();
+    }
     const r = await PdfMap.download({ id, urls: urls(icao) });
     const cycle = (r.url.match(/eAIP_(\d\d_[A-Z]{3}_\d{4})/) || [])[1], prev = reg[icao] && reg[icao].id === id ? reg[icao] : {};
     reg[icao] = Object.assign(prev, { id, pages: r.pages, cycle: cycle || prev.cycle || '', page: prev.page || 0 }); localStorage.setItem(KEY, JSON.stringify(reg)); return { id, r };

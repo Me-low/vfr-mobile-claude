@@ -34,6 +34,7 @@ import org.json.JSONArray;
 public class InsetsPlugin extends Plugin {
     private static final String PREFS = "vfr_ota_prefs";
     private static final String KEY_BUNDLE = "active_bundle";
+    private static final String KEY_INSTALLED = "apk_installed";
 
     private File otaRoot() {
         return new File(getContext().getFilesDir(), "ota_www");
@@ -59,6 +60,14 @@ public class InsetsPlugin extends Plugin {
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                 a.getWindow().setAttributes(lp);
             }
+            // Nouvel APK installé : son interface embarquée est plus récente que l'ancien bundle OTA, on repart de zéro
+            try {
+                PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+                if (prefs().getLong(KEY_INSTALLED, 0L) != pi.lastUpdateTime) {
+                    prefs().edit().remove(KEY_BUNDLE).putLong(KEY_INSTALLED, pi.lastUpdateTime).apply();
+                    deleteRec(otaRoot());
+                }
+            } catch (Exception ignored) { }
             // Si une mise à jour OTA valide est installée, bascule la WebView dessus dès le démarrage
             String ver = prefs().getString(KEY_BUNDLE, null);
             if (ver != null) {

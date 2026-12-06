@@ -64,9 +64,9 @@ public class NetSessionPlugin extends Plugin {
                     try (OutputStream os = c.getOutputStream()) { os.write(fb.toString().getBytes("UTF-8")); }
                 }
                 status = c.getResponseCode();
-                List<String> cookies = c.getHeaderFields().get("Set-Cookie");
-                if (cookies != null) {
-                    for (String ck : cookies) {
+                for (Map.Entry<String, List<String>> he : c.getHeaderFields().entrySet()) {
+                    if (he.getKey() == null || !"set-cookie".equalsIgnoreCase(he.getKey()) || he.getValue() == null) continue;
+                    for (String ck : he.getValue()) {
                         String kv = ck.split(";", 2)[0];
                         int eq = kv.indexOf('=');
                         if (eq > 0) jar.put(kv.substring(0, eq).trim(), kv.substring(eq + 1).trim());

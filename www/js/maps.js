@@ -3,6 +3,7 @@ const PdfMap = plug('PdfMap');
 const EMPTY_TILE = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0)).buffer;
 const b64buf = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
 
+const escM = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const Maps = (() => {
   const KEY = 'vfr.maps.v1'; let st = null;
   try { st = JSON.parse(localStorage.getItem(KEY)); } catch { }
@@ -46,7 +47,7 @@ function renderMaps() {
   const vacOp = Math.round((Maps.st.vacOpacity ?? 0.85) * 100);
   box.innerHTML = Maps.st.items.map(it => { const vac = it.kind === 'vac', on = vac ? it.id === Maps.st.vac : it.id === Maps.st.active;
     return `<div class="card mapitem ${on ? 'act' : ''}">
-    <div class="title">${it.name}<span class="chipact">${vac ? 'VAC' : 'OACI'}</span>${on ? '<span class="chipact">' + (vac ? 'Affichée' : 'Active') + '</span>' : ''}</div>
+    <div class="title">${escM(it.name)}<span class="chipact">${vac ? 'VAC' : 'OACI'}</span>${on ? '<span class="chipact">' + (vac ? 'Affichée' : 'Active') + '</span>' : ''}</div>
     <div class="sup">${it.model ? (it.model.auto ? 'Géoréférencée automatiquement · ±' + it.model.rms + ' m' : 'Calée · erreur moyenne ' + it.model.rms + ' m') : 'À caler'}</div>
     ${vac && on ? `<input type="range" min="10" max="100" value="${vacOp}" data-a="op" aria-label="Opacité de la VAC">` : ''}
     <div class="actions">${it.model ? `<button class="btn tonal" data-a="use" data-id="${it.id}">${vac ? (on ? 'Masquer' : 'Afficher') : 'Utiliser'}</button>` : ''}

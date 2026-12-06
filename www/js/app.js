@@ -285,6 +285,8 @@ async function planRoute() {
   const by = (arr, k) => Object.fromEntries(arr.map(i => [i.icaoId, i[k]]));
   const pos = Object.fromEntries(metars.map(m => [m.icaoId, [m.lat, m.lon]])), raw = by(metars, 'rawOb'), taf = by(tafs, 'rawTAF');
   route = ids.map(id => { const a = AirDB.get(id); return { id, ll: a ? [a.lat, a.lon] : pos[id] }; }).filter(r => r.ll);
+  const inconnus = ids.filter(id => !route.some(r => r.id === id));
+  if (route.length < 2) { $('out').textContent = 'Terrains introuvables : ' + (inconnus.join(', ') || ids.join(', ')) + (AirDB.ready() ? '.' : ' (base d’aérodromes absente : touche « Mettre à jour » plus bas).'); return; }
   const vp = +$('in-vp').value || 100, mwd = +$('in-wd').value || 0, mws = +$('in-ws').value || 0, altFt = +$('in-alt').value || 3500;
   let lw = null, wnote = 'Vent saisi à la main';
   if ($('sw-autowind').checked && route.length > 1) {
@@ -301,7 +303,7 @@ async function planRoute() {
     tot += d; tt += t;
     html += `<tr><td>${route[i].id}→${route[i + 1].id}</td><td>${pad3(th - mv())}°</td><td>${d.toFixed(1)}</td><td>${Math.round(gs)}</td><td>${Math.round(t)}</td><td>${pad3(wd)}/${Math.round(ws)}</td></tr>`;
   }
-  html += `<tr><th>Total</th><td></td><td>${tot.toFixed(1)}</td><td></td><td>${Math.round(tt)}</td><td></td></tr></table><div class="sup" style="margin-top:6px">${wnote}</div>`;
+  html += `<tr><th>Total</th><td></td><td>${tot.toFixed(1)}</td><td></td><td>${Math.round(tt)}</td><td></td></tr></table><div class="sup" style="margin-top:6px">${wnote}${inconnus.length ? ' · terrain(s) ignoré(s) car introuvable(s) : ' + inconnus.join(', ') : ''}</div>`;
   const conso = +$('in-conso').value, load = +$('in-fuel').value, resMin = +$('in-res').value;
   try { localStorage.setItem('vfr.fuel', JSON.stringify({ conso, load, resMin })); } catch { }
   if (conso > 0 && load > 0) {   // carburant : trajet + réserve réglementaire saisie
@@ -318,7 +320,7 @@ async function planRoute() {
     geo('route', line(c));
     geo('routepts', { type: 'FeatureCollection', features: c.map(p => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: p } })) });
     const lo = c.map(p => p[0]), la = c.map(p => p[1]);
-    map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: 60, maxZoom: Math.max(meta.maxzoom, 15) });
+    map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: 60, maxZoom: Math.max(meta ? meta.maxzoom : 0, 15) });
     follow = false; $('btn-follow').classList.remove('on'); }
 }
 $('btn-go').onclick = planRoute;

@@ -99,6 +99,7 @@ const Ota = (() => {
         path,
         changed: !info.active || localFiles[path] !== hash
       }));
+      fileList.push({ path: 'ota.json', changed: true });   // garde le manifeste dans le bundle : les prochaines mises à jour ne retéléchargent que le nécessaire
       const nbChanged = fileList.filter(f => f.changed).length;
 
       statusTxt = `téléchargement ${remote.version} (${nbChanged} fichier(s))…`;
