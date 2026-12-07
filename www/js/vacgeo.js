@@ -381,21 +381,30 @@ const VacGeo = (() => {
     const etiquettes = compterEtiquettes(axe, liste, chars, arp);
     if (!etiquettes.length) throw new Error(`aucune étiquette de ${axe} lisible`);
     const signer = v => { if (!arp) return v; const a = arp[ia]; return Math.abs(v - a) <= Math.abs(-v - a) ? v : -v; };
-    const [ref, v0] = etiquettes[0]; let vref = signer(v0);
-    const rang = t => pyRound(sens * (t.pos - ref.pos) / ref.pas_pt);
-    let pas = pasForce ? pasForce / 3600 : null;
-    if (pas === null) {
-      const est = etiquettes.slice(1).filter(([t]) => rang(t)).map(([t, v]) => Math.abs(signer(v) - vref) / Math.abs(rang(t)));
-      if (!est.length) throw new Error(`une seule étiquette de ${axe}`);
-      pas = pyRound(median(est) * 3600) / 3600; if (pas === 0) throw new Error(`étiquettes de ${axe} incohérentes`);
+    // Chaque étiquette est essayée comme référence : on garde l'hypothèse que le plus d'étiquettes confirment.
+    // Une étiquette mal lue (texte recouvert, trait parasite) est écartée au lieu de faire échouer toute la page.
+    function essai(k) {
+      const [ref, v0] = etiquettes[k]; let vref = signer(v0);
+      const rang = t => pyRound(sens * (t.pos - ref.pos) / ref.pas_pt);
+      let pas = pasForce ? pasForce / 3600 : null;
+      if (pas === null) {
+        const est = etiquettes.filter((e, i) => i !== k && rang(e[0])).map(([t, v]) => Math.abs(signer(v) - vref) / Math.abs(rang(t)));
+        if (!est.length) return { err: `une seule étiquette de ${axe}` };
+        pas = pyRound(median(est) * 3600) / 3600; if (pas === 0) return { err: `étiquettes de ${axe} incohérentes` };
+      }
+      if (!arp) {
+        let done = false; for (const [t, v] of etiquettes) if (t !== ref && rang(t) && v !== vref) { vref *= Math.sign((v - vref) / rang(t)); done = true; break; }
+        if (!done) return { err: `hémisphère de ${axe} indéterminable (ARP illisible)` };
+      }
+      const bons = etiquettes.filter(([t, v]) => Math.abs(Math.abs(vref + rang(t) * pas) - v) <= 1 / 7200);
+      return { k, ref, vref, pas, rang, nb: bons.length };
     }
-    if (!arp) {
-      let done = false; for (const [t, v] of etiquettes.slice(1)) if (rang(t) && v !== vref) { vref *= Math.sign((v - vref) / rang(t)); done = true; break; }
-      if (!done) throw new Error(`hémisphère de ${axe} indéterminable (ARP illisible)`);
-    }
-    for (const t of liste) t.valeur = vref + rang(t) * pas;
-    for (const [t, v] of etiquettes) if (Math.abs(Math.abs(t.valeur) - v) > 1 / 7200) throw new Error(`étiquettes de ${axe} contradictoires avec le pas déduit`);
-    return { pas, vref, pas_pt: median(liste.map(t => t.pas_pt)) };
+    let best = null, err = null;
+    for (let k = 0; k < etiquettes.length; k++) { const r = essai(k); if (r.err) { err = err || r.err; continue; } if (!best || r.nb > best.nb) best = r; }
+    if (!best) throw new Error(err || `étiquettes de ${axe} incohérentes`);
+    if (etiquettes.length >= 2 && best.nb < 2) throw new Error(`étiquettes de ${axe} contradictoires avec le pas déduit`);
+    for (const t of liste) t.valeur = best.vref + best.rang(t) * best.pas;
+    return { pas: best.pas, vref: best.vref, pas_pt: median(liste.map(t => t.pas_pt)) };
   }
 
   // ---------------------------------------------------------------- ajustement

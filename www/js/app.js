@@ -89,7 +89,9 @@ function renderVacSwitcher(activeItem) {
     const target = Maps.st.items.find(i => i.id === b.dataset.id);
     if (target && target.id !== Maps.st.vac) {
       if (navigator.vibrate) navigator.vibrate(10);
-      activate(target, true);
+      activate(target, true).then(() => {   // l'autre carte est ailleurs que la vue actuelle : on s'y recentre
+        try { const bb = modelMeta(target.model).bounds, c = map.getCenter(); if (c.lng < bb[0] || c.lng > bb[2] || c.lat < bb[1] || c.lat > bb[3]) fitVac(); } catch { }
+      });
     }
   });
 }
@@ -112,7 +114,7 @@ async function loadVac() {   // carte d'aérodrome (VAC) par-dessus la carte OAC
   if (!map || !map.getSource || !map.getSource('airports')) return;
   if (map.getLayer('vac')) map.removeLayer('vac');
   if (map.getSource('vac')) map.removeSource('vac');
-  const it = Maps.vacItem(); $('btn-vac').style.display = it ? 'grid' : 'none';
+  const it = Maps.vacItem(); $('btn-vac').style.display = $('btn-vacfit').style.display = it ? 'grid' : 'none';
   renderVacSwitcher(it);
   if (!it) return;
   const targetId = it.id;
@@ -135,6 +137,14 @@ async function loadVac() {   // carte d'aérodrome (VAC) par-dessus la carte OAC
   map.addSource('vac', { type: 'raster', tileSize: 512, minzoom: vacZ, maxzoom: vacZ, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
   map.addLayer({ id: 'vac', type: 'raster', source: 'vac', layout: { visibility: vis }, paint: { 'raster-opacity': op, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, 'airports');
 }
+function fitVac() {   // cadre la carte d'aérodrome affichée (et arrête le suivi GPS)
+  const it = Maps.vacItem(); if (!it || !it.model || !map) return;
+  let b; try { b = modelMeta(it.model).bounds; } catch { return; }
+  if (!vacShown) $('btn-vac').onclick();
+  follow = false; $('btn-follow').classList.remove('on');
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 70, left: 30, right: 30, bottom: hudPad() + 30 }, maxZoom: 16 });
+}
+$('btn-vacfit').onclick = fitVac;
 $('btn-vac').onclick = () => {
   vacShown = !vacShown;
   if (map.getLayer('vac')) map.setLayoutProperty('vac', 'visibility', vacShown ? 'visible' : 'none');
