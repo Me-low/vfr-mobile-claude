@@ -401,10 +401,31 @@ const VacGeo = (() => {
     }
     let best = null, err = null;
     for (let k = 0; k < etiquettes.length; k++) { const r = essai(k); if (r.err) { err = err || r.err; continue; } if (!best || r.nb > best.nb) best = r; }
-    if (!best) throw new Error(err || `étiquettes de ${axe} incohérentes`);
-    if (etiquettes.length >= 2 && best.nb < 2) throw new Error(`étiquettes de ${axe} contradictoires avec le pas déduit`);
-    for (const t of liste) t.valeur = best.vref + best.rang(t) * best.pas;
-    return { pas: best.pas, vref: best.vref, pas_pt: median(liste.map(t => t.pas_pt)) };
+    if (best && (etiquettes.length < 2 || best.nb >= 2)) {
+      for (const t of liste) t.valeur = best.vref + best.rang(t) * best.pas;
+      return { pas: best.pas, vref: best.vref, pas_pt: median(liste.map(t => t.pas_pt)) };
+    }
+    // Repli : droite valeur = f(position) ajustée directement sur les étiquettes (sans passer par le pas des graduations)
+    const pts = etiquettes.map(([t, v]) => [t.pos, signer(v)]);
+    if (pts.length >= 2) {
+      let bestFit = null;
+      for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+        const dp = pts[j][0] - pts[i][0]; if (Math.abs(dp) < 1e-6) continue;
+        const m = (pts[j][1] - pts[i][1]) / dp; if (!m) continue;
+        const inl = pts.filter(q => Math.abs(q[1] - (pts[i][1] + m * (q[0] - pts[i][0]))) <= 1.5 * Math.abs(m));
+        if (inl.length >= 2 && (!bestFit || inl.length > bestFit.length)) bestFit = inl;
+      }
+      if (bestFit) {
+        const n = bestFit.length, mp = bestFit.reduce((a, q) => a + q[0], 0) / n, mv = bestFit.reduce((a, q) => a + q[1], 0) / n;
+        let sxx = 0, sxy = 0; for (const q of bestFit) { sxx += (q[0] - mp) ** 2; sxy += (q[0] - mp) * (q[1] - mv); }
+        const m = sxy / sxx, f = pos => mv + m * (pos - mp), pasPt = median(liste.map(t => t.pas_pt));
+        for (const t of liste) t.valeur = Math.round(f(t.pos) * 3600) / 3600;
+        return { pas: Math.abs(m) * pasPt, vref: f(etiquettes[0][0].pos), pas_pt: pasPt };
+      }
+    }
+    const detail = ' [' + etiquettes.map(([t, v]) => v.toFixed(3) + '@' + Math.round(t.pos)).join(' ') + ' ; pas ' + (best ? (best.pas * 3600).toFixed(1) : '?') + '\u2033]';
+    if (!best) throw new Error((err || `étiquettes de ${axe} incohérentes`) + detail);
+    throw new Error(`étiquettes de ${axe} contradictoires avec le pas déduit` + detail);
   }
 
   // ---------------------------------------------------------------- ajustement

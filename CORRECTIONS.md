@@ -5,7 +5,7 @@
 - www/index.html, www/js/geodesy.js, www/js/app.js : bouton « centrer sur la VAC » + recentrage automatique quand on change de carte VAC
 - www/js/app.js : prévol sans carte OACI importée (plantage), codes OACI inconnus signalés
 - www/js/sensors.js : boussole compensée de l'inclinaison (téléphone à plat ou debout)
-- www/js/vacgeo.js : calage automatique tolérant aux étiquettes mal lues (erreur « contradictoires avec le pas déduit ») + lecture des PDF compressés en ASCII85
+- www/js/vacgeo.js : calage automatique tolérant (repli par régression + diagnostic détaillé) aux étiquettes mal lues (erreur « contradictoires avec le pas déduit ») + lecture des PDF compressés en ASCII85
 - www/js/aero.js : nettoyage des VAC de l'ancien cycle AIRAC
 - www/js/maps.js : noms de cartes échappés dans la liste
 - www/js/ota.js : le manifeste est conservé dans le bundle OTA
