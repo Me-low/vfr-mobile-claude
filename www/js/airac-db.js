@@ -66,7 +66,20 @@ const AirDB = (() => {
       : { lvl: 'orange', txt: `Base du cycle ${db.airac}, cycle actuel ${cur.id} : mise à jour nécessaire` };
   }
   load();
-  const extra = icao => ({ rw: (ex && ex.rw[(icao || '').toUpperCase()]) || [], fr: (ex && ex.fr[(icao || '').toUpperCase()]) || [] });
-  return { airac, ensureFresh, status, extra, ready: () => !!db, list: () => (db ? db.list : []),
-    get: icao => { const a = idx[(icao || '').toUpperCase()]; return a ? { icao: a[0], name: a[1], lat: a[2], lon: a[3], elev: a[4] } : null; } };
+  // Données officielles du SIA (export AIXM 4.5 importé depuis l'onglet Réglages) : elles priment sur OurAirports pour les terrains qu'elles couvrent
+  const SKEY = 'vfr.sia.v1'; let sia = null, merged = null; try { sia = JSON.parse(localStorage.getItem(SKEY)); } catch { }
+  const mergedList = () => {
+    if (!sia) return db ? db.list : []; if (merged && merged.src === (db && db.list)) return merged.v;
+    const sl = Object.entries(sia.ad).map(([k, a]) => [k, a.name, a.lat, a.lon, a.elev]);
+    merged = { src: db && db.list, v: (db ? db.list.filter(a => !sia.ad[a[0]]) : []).concat(sl) }; return merged.v;
+  };
+  const siaOf = icao => sia && sia.ad[(icao || '').toUpperCase()];
+  const setSia = d => { sia = d && d.ad && Object.keys(d.ad).length ? d : null; merged = null; if (sia) localStorage.setItem(SKEY, JSON.stringify(sia)); else localStorage.removeItem(SKEY); };
+  const extra = icao => { const k = (icao || '').toUpperCase(), s = siaOf(k);
+    return { rw: s && s.rw.length ? s.rw : (ex && ex.rw[k]) || [], fr: s && s.fr.length ? s.fr : (ex && ex.fr[k]) || [] }; };
+  const statusBase = status;
+  const statusAll = () => { const b = statusBase(); if (sia) b.txt += ` · données SIA officielles du ${sia.cycle || '?'} (${Object.keys(sia.ad).length} terrains)`; return b; };
+  return { airac, ensureFresh, status: statusAll, extra, setSia, sia: () => sia, ready: () => !!db || !!sia, list: () => mergedList(),
+    get: icao => { const k = (icao || '').toUpperCase(), s = siaOf(k); if (s) return { icao: k, name: s.name, lat: s.lat, lon: s.lon, elev: s.elev, src: 'SIA' };
+      const a = idx[k]; return a ? { icao: a[0], name: a[1], lat: a[2], lon: a[3], elev: a[4] } : null; } };
 })();

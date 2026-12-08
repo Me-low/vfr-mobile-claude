@@ -1,7 +1,7 @@
 // Cartes importées depuis le téléphone : PDF -> calage -> tuiles à la demande (plugin natif PdfMap)
 const PdfMap = plug('PdfMap');
 const EMPTY_TILE = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0)).buffer;
-const b64buf = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+const b64buf = s => { const bin = atob(s), n = bin.length, u = new Uint8Array(n); for (let i = 0; i < n; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
 
 const escM = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const Maps = (() => {
@@ -9,9 +9,16 @@ const Maps = (() => {
   try { st = JSON.parse(localStorage.getItem(KEY)); } catch { }
   if (!st || !st.items) st = { active: null, items: [] };
   const save = () => localStorage.setItem(KEY, JSON.stringify(st));
-  return { st, save,
+  if (!Array.isArray(st.shown)) st.shown = st.vac ? [st.vac] : [];   // cartes VAC affichées (une page par aérodrome)
+  const groupOf = it => it.vacGroup || (String(it.id).match(/^(vac-[A-Z0-9]{4})-p\d+/) || [])[1] || it.id;
+  const clean = () => { st.shown = st.shown.filter(id => st.items.some(i => i.id === id)); if (!st.items.some(i => i.id === st.vac)) st.vac = st.shown[st.shown.length - 1] || null; };
+  return { st, save, groupOf, clean,
     active: () => st.items.find(i => i.id === st.active) || null,
-    vacItem: () => st.items.find(i => i.id === st.vac && i.model) || null,
+    isShown: it => st.shown.includes(it.id),
+    show: it => { const g = groupOf(it); st.shown = st.shown.filter(id => { const o = st.items.find(i => i.id === id); return o && groupOf(o) !== g; }); st.shown.push(it.id); st.vac = it.id; },
+    hide: it => { st.shown = st.shown.filter(id => id !== it.id); if (st.vac === it.id) st.vac = st.shown[st.shown.length - 1] || null; },
+    vacItems: () => st.shown.map(id => st.items.find(i => i.id === id && i.model)).filter(Boolean),
+    vacItem: () => st.items.find(i => i.id === st.vac && i.model && st.shown.includes(i.id)) || null,
     metaFor: it => modelMeta(it.model) };
 })();
 
@@ -32,48 +39,76 @@ function parsePos(s) {
 }
 
 if (PdfMap && typeof maplibregl !== 'undefined') {
-  maplibregl.addProtocol('pdfmap', async p => {
+  // File d'attente : 3 tuiles en parallèle au plus, la dernière demandée d'abord (ce que l'écran montre maintenant),
+  // et une tuile déjà sortie de l'écran (requête annulée par MapLibre) n'est jamais calculée.
+  const tileQ = { wait: [], busy: 0, max: 3 };
+  const tileLoad = async p => {
     const m = p.url.match(/pdfmap:\/\/([\w-]+)\/(\d+)\/(\d+)\/(\d+)/), it = m && Maps.st.items.find(i => i.id === m[1]);
     if (!m || !it || !it.model) return { data: EMPTY_TILE };
-    try { const r = await PdfMap.tile({ id: it.file || it.id, page: it.page || 0, z: +m[2], x: +m[3], y: +m[4], model: it.model }); return { data: r.data ? b64buf(r.data) : EMPTY_TILE }; }
-    catch { return { data: EMPTY_TILE }; }
-  });
+    try {
+      const r = await Promise.race([PdfMap.tile({ id: it.file || it.id, page: it.page || 0, z: +m[2], x: +m[3], y: +m[4], model: it.model }), new Promise((_, no) => setTimeout(() => no(new Error('délai')), 40000))]);
+      return { data: r.data ? b64buf(r.data) : EMPTY_TILE };
+    } catch { return { data: EMPTY_TILE }; }
+  };
+  const tilePump = () => {
+    while (tileQ.busy < tileQ.max && tileQ.wait.length) {
+      const j = tileQ.wait.pop();
+      if (j.abort && j.abort.signal && j.abort.signal.aborted) { j.res({ data: EMPTY_TILE }); continue; }
+      tileQ.busy++; tileLoad(j.p).then(j.res).finally(() => { tileQ.busy--; tilePump(); });
+    }
+  };
+  maplibregl.addProtocol('pdfmap', (p, abort) => new Promise(res => { tileQ.wait.push({ p, abort, res }); tilePump(); }));
 }
 
-// ---- liste des cartes ----
+// ---- liste des cartes : une fiche par aérodrome (avec ses pages) pour les VAC, une par carte OACI ----
 function renderMaps() {
   const box = $('maps-list');
   if (!PdfMap) { box.innerHTML = '<p class="empty">Le module natif d’import n’est pas chargé. Ouvre Réglages > Diagnostic pour voir ce qui manque.</p>'; return; }
-  const vacOp = Math.round((Maps.st.vacOpacity ?? 0.85) * 100);
-  box.innerHTML = Maps.st.items.map(it => { const vac = it.kind === 'vac', on = vac ? it.id === Maps.st.vac : it.id === Maps.st.active;
-    return `<div class="card mapitem ${on ? 'act' : ''}">
-    <div class="title">${escM(it.name)}<span class="chipact">${vac ? 'VAC' : 'OACI'}</span>${on ? '<span class="chipact">' + (vac ? 'Affichée' : 'Active') + '</span>' : ''}</div>
-    <div class="sup">${it.model ? (it.model.auto ? 'Géoréférencée automatiquement · ±' + it.model.rms + ' m' : 'Calée · erreur moyenne ' + it.model.rms + ' m') : 'À caler'}</div>
-    ${vac && on ? `<input type="range" min="10" max="100" value="${vacOp}" data-a="op" aria-label="Opacité de la VAC">` : ''}
-    <div class="actions">${it.model ? `<button class="btn tonal" data-a="use" data-id="${it.id}">${vac ? (on ? 'Masquer' : 'Afficher') : 'Utiliser'}</button>` : ''}
-    <button class="btn text" data-a="cal" data-id="${it.id}">Caler</button><button class="btn text" data-a="json" data-id="${it.id}">Calage .json</button><button class="btn text" data-a="del" data-id="${it.id}">Supprimer</button></div></div>`; }).join('')
-    || '<p class="empty">Aucune carte importée. Touche « Carte OACI » pour ajouter ta carte.</p>';
+  const groups = new Map();
+  for (const v of Maps.st.items.filter(i => i.kind === 'vac')) { const g = Maps.groupOf(v); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(v); }
+  let html = '';
+  for (const [g, list] of groups) {
+    list.sort((x, y) => (x.page || 0) - (y.page || 0));
+    const ok = list.filter(i => i.model), on = list.find(i => Maps.isShown(i)), cur = on || ok[0] || list[0], manuel = list.find(i => !i.auto);
+    const title = list.every(i => i.auto) ? 'VAC ' + String(g).replace(/^vac-/, '') : cur.name;
+    const etat = cur.model ? (cur.model.auto ? 'Géoréférencée automatiquement · ±' + cur.model.rms + ' m' : 'Calée à la main · erreur moyenne ' + cur.model.rms + ' m') : 'À caler';
+    html += `<div class="card mapitem ${on ? 'act' : ''}"><div class="title">${escM(title)}${on ? '<span class="chipact">Affichée</span>' : ''}</div>
+    <div class="sup">${etat}</div>
+    ${ok.length > 1 ? `<div class="pages">${ok.map(i => `<button class="pg ${on === i ? 'on' : ''}" data-a="page" data-id="${i.id}">${escM(i.pageLabel || 'p.' + ((i.page || 0) + 1))}</button>`).join('')}</div>` : ''}
+    <div class="actions">${ok.length ? `<button class="btn tonal" data-a="use" data-id="${cur.id}">${on ? 'Masquer' : 'Afficher'}</button>` : ''}
+    ${manuel ? `<button class="btn text" data-a="cal" data-id="${manuel.id}">Caler</button>` : ''}<button class="btn text" data-a="del" data-id="${cur.id}">Supprimer</button></div></div>`;
+  }
+  for (const it of Maps.st.items.filter(i => i.kind !== 'vac')) { const on = it.id === Maps.st.active;
+    html += `<div class="card mapitem ${on ? 'act' : ''}"><div class="title">${escM(it.name)}<span class="chipact">OACI</span>${on ? '<span class="chipact">Active</span>' : ''}</div>
+    <div class="sup">${it.model ? 'Calée · erreur moyenne ' + it.model.rms + ' m' : 'À caler'}</div>
+    <div class="actions">${it.model && !on ? `<button class="btn tonal" data-a="use" data-id="${it.id}">Utiliser</button>` : ''}
+    <button class="btn text" data-a="cal" data-id="${it.id}">Caler</button><button class="btn text" data-a="del" data-id="${it.id}">Supprimer</button></div></div>`; }
+  box.innerHTML = html || '<p class="empty">Aucune carte importée. Touche « Carte OACI » pour ajouter ta carte, ou ouvre une VAC depuis un terrain sur la carte.</p>';
 }
 async function activate(it, forceOn) {
-  if (it.kind === 'vac') { Maps.st.vac = (Maps.st.vac === it.id && !forceOn) ? null : it.id; Maps.save(); renderMaps(); if (window.loadVac) loadVac(); return; }
+  if (it.kind === 'vac') { if (forceOn || !Maps.isShown(it)) Maps.show(it); else Maps.hide(it); Maps.save(); renderMaps(); if (window.loadVac) loadVac(); return; }
   Maps.st.active = it.id; Maps.save(); renderMaps(); if (window.loadActiveMap) await loadActiveMap();
 }
-$('maps-list').oninput = e => { if (e.target.dataset.a === 'op') { Maps.st.vacOpacity = e.target.value / 100; Maps.save(); if (typeof map !== 'undefined' && map && map.getLayer('vac')) map.setPaintProperty('vac', 'raster-opacity', Maps.st.vacOpacity); } };
+// réglages VAC : affichage automatique (selon le zoom et la vue) et opacité, communs à toutes les VAC
+const vacOpIn = $('vac-op'), vacAutoIn = $('sw-vacauto');
+const showOp = () => { $('vac-op-val').textContent = Math.round((Maps.st.vacOpacity ?? 0.85) * 100) + ' %'; };
+vacOpIn.value = Math.round((Maps.st.vacOpacity ?? 0.85) * 100); vacAutoIn.checked = Maps.st.vacAuto !== false; showOp();
+vacOpIn.oninput = () => { Maps.st.vacOpacity = vacOpIn.value / 100; showOp(); if (window.applyVacLook) applyVacLook(); };
+vacOpIn.onchange = () => Maps.save();
+vacAutoIn.onchange = () => { Maps.st.vacAuto = vacAutoIn.checked; Maps.save(); if (window.loadVac) loadVac(); };
 $('maps-list').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   const it = Maps.st.items.find(i => i.id === b.dataset.id); if (!it) return;
   try {
     if (b.dataset.a === 'use') await activate(it);
+    else if (b.dataset.a === 'page') await activate(it, true);
     else if (b.dataset.a === 'cal') calibrate(it);
-    else if (b.dataset.a === 'json') {
-      const r = await PdfMap.pick({ type: 'json' }), pts = JSON.parse(r.text);
-      it.pts = pts.map(p => ({ x: +p.x, y: +p.y, lat: +p.lat, lon: +p.lon })); it.model = buildModel(it.pts, it.W, it.H);
-      await PdfMap.clear({ id: it.file || it.id }); await activate(it, true);
-    } else if (b.dataset.a === 'del') {
-      if (!confirm('Supprimer « ' + it.name + ' » ?')) return;
-      const fid = it.file || it.id; Maps.st.items = Maps.st.items.filter(i => i !== it);
-      if (!Maps.st.items.some(i => (i.file || i.id) === fid)) await PdfMap.remove({ id: fid });
-      if (Maps.st.active === it.id) Maps.st.active = null; if (Maps.st.vac === it.id) Maps.st.vac = null; Maps.save(); renderMaps(); if (window.loadActiveMap) await loadActiveMap(); if (window.loadVac) loadVac();
+    else if (b.dataset.a === 'del') {
+      const g = it.kind === 'vac' ? Maps.groupOf(it) : null, victimes = g ? Maps.st.items.filter(i => i.kind === 'vac' && Maps.groupOf(i) === g) : [it];
+      if (!confirm(victimes.length > 1 ? 'Supprimer cette VAC et ses ' + victimes.length + ' pages ?' : 'Supprimer « ' + it.name + ' » ?')) return;
+      Maps.st.items = Maps.st.items.filter(i => !victimes.includes(i));
+      for (const fid of new Set(victimes.map(v => v.file || v.id))) if (!Maps.st.items.some(i => (i.file || i.id) === fid)) await PdfMap.remove({ id: fid });
+      if (victimes.some(v => Maps.st.active === v.id)) Maps.st.active = null; Maps.clean(); Maps.save(); renderMaps(); if (window.loadActiveMap) await loadActiveMap(); if (window.loadVac) loadVac();
     }
   } catch (err) { if (!/annul/i.test(err.message || '')) alert(err.message || err); }
 };

@@ -141,7 +141,8 @@ public class PdfMapPlugin extends Plugin {
                     byte[] b = new byte[8192];
                     int n;
                     while ((n = in.read(b)) > 0) bo.write(b, 0, n);
-                    o.put("text", bo.toString("UTF-8"));
+                    if ("bin".equals(call.getString("type"))) o.put("b64", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));   // fichiers binaires (ZIP du SIA)
+                    else o.put("text", bo.toString("UTF-8"));
                 }
             }
             call.resolve(o);
@@ -256,7 +257,7 @@ public class PdfMapPlugin extends Plugin {
                         Bitmap tb = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
                         tb.setPixels(out, 0, outW, 0, 0, outW, outH);
                         ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                        tb.compress(Bitmap.CompressFormat.WEBP, 96, bo);
+                        tb.compress(Bitmap.CompressFormat.WEBP, 90, bo);
                         tb.recycle();
                         bytes = bo.toByteArray();
                     } catch (OutOfMemoryError oom) {
@@ -284,8 +285,14 @@ public class PdfMapPlugin extends Plugin {
         }
     }
 
+    private static final java.util.concurrent.ExecutorService TILE_POOL = java.util.concurrent.Executors.newFixedThreadPool(3);
+
     @PluginMethod
     public void tile(PluginCall call) {
+        TILE_POOL.execute(() -> tileWork(call));   // le fil des plugins reste libre : une tuile déjà en cache n'attend plus un rendu en cours
+    }
+
+    private void tileWork(PluginCall call) {
         try {
             String id = call.getString("id");
             int z = call.getInt("z"), x = call.getInt("x"), y = call.getInt("y");
@@ -325,7 +332,7 @@ public class PdfMapPlugin extends Plugin {
                 try (FileOutputStream fo = new FileOutputStream(f)) { fo.write(bytes); }
                 call.resolve(data(bytes));
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {   // y compris OutOfMemoryError : la requête doit toujours recevoir une réponse
             call.reject("Tuile impossible : " + e.getMessage());
         }
     }

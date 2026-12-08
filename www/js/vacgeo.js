@@ -502,5 +502,23 @@ const VacGeo = (() => {
     let arp = null; for (const p of pages) { const a = lireArp(p.chars); if (a) { arp = a; break; } }
     return { arp, pages: pages.map((p, i) => { let r; try { r = p.rotate ? { ok: false, reason: `page tournée de ${p.rotate}° : non prise en charge` } : analysePage(p, arp, opt); } catch (e) { r = { ok: false, reason: String(e.message || e) }; } r.W = p.W; r.H = p.H; r.nChars = p.chars.length; r.nLines = p.lines.length; r.index = i; return r; }) };
   }
-  return { analyse, analysePage, extractPages, inflate, loadPdf, texte, lireArp, dedupe, meilleurCadre, amorces, valuer, ajuster };
+  let worker = null, wid = 0;
+  async function analyseAsync(bytes, opt) {   // même résultat que analyse(), calculé hors du fil principal quand c'est possible
+    try {
+      if (typeof Worker === 'undefined') throw new Error('pas de worker');
+      if (!worker) {
+        const src = await (await fetch('js/vacgeo.js')).text();
+        const code = src + '\nself.onmessage = e => { try { self.postMessage({ id: e.data.id, r: VacGeo.analyse(e.data.bytes, e.data.opt) }); } catch (err) { self.postMessage({ id: e.data.id, err: String(err && err.message || err) }); } };';
+        worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      }
+      const w = worker, id = ++wid;
+      return await new Promise((res, rej) => {
+        const fin = () => { w.removeEventListener('message', on); w.removeEventListener('error', bad); };
+        const on = e => { if (e.data.id !== id) return; fin(); e.data.err ? rej(new Error(e.data.err)) : res(e.data.r); };
+        const bad = () => { fin(); rej(new Error('worker')); };
+        w.addEventListener('message', on); w.addEventListener('error', bad); w.postMessage({ id, bytes, opt });
+      });
+    } catch (e) { worker = null; return analyse(bytes, opt); }
+  }
+  return { analyse, analyseAsync, analysePage, extractPages, inflate, loadPdf, texte, lireArp, dedupe, meilleurCadre, amorces, valuer, ajuster };
 })();

@@ -16,6 +16,7 @@
   <main id="content">
     <section id="maprot" class="screen">
       <div id="map"></div>
+      <div id="aspalert" hidden></div>
       <div id="gpsst" data-s="warn">GPS : …</div>
       <div id="hint" hidden><div>Aucune carte.<br>Va dans <b>Cartes</b> pour importer un PDF.</div></div>
       <div id="maphud">
@@ -65,6 +66,7 @@
         <button id="btn-go" class="btn filled wide">Calculer et météo</button>
       </div>
       <div id="out"></div>
+      <div class="actions" style="margin:8px 0 0"><button id="btn-prof" class="btn tonal">Coupe verticale</button><button id="btn-wintem" class="btn tonal">Vents en altitude</button></div>
       <div class="card">
         <div class="title">Base d’aérodromes</div>
         <div id="airac" class="sup"></div>
@@ -93,12 +95,18 @@
 
     <section id="mapsui" class="screen">
       <header class="appbar"><h1>Cartes</h1></header>
-      <div class="card"><div class="title">Carte d’aérodrome (VAC)</div>
-        <div class="sup">Importe une VAC en PDF, cale-la sur 2 points (ou le code OACI de l’aérodrome), puis affiche-la par-dessus la carte.</div>
-        <button id="btn-import-vac" class="btn tonal"><i data-i="upload"></i>Importer une VAC</button></div>
+      <div class="card"><div class="title">Cartes d’aérodrome (VAC)</div>
+        <div class="li"><div><div class="title">Affichage automatique</div><div class="sup">Chaque VAC apparaît quand tu zoomes dessus et s’efface quand tu t’en éloignes</div></div>
+          <label class="sw"><input id="sw-vacauto" type="checkbox" checked><span></span></label></div>
+        <div class="li" style="margin-top:12px"><div class="title">Opacité</div><div id="vac-op-val" class="sup"></div></div>
+        <input id="vac-op" type="range" min="10" max="100" value="85" aria-label="Opacité des VAC">
+        <div class="sup" style="margin-top:8px">Pour ajouter une VAC : touche un terrain sur la carte, puis « VAC sur la carte ». Tu peux en afficher plusieurs à la fois.</div>
+        <button id="btn-import-vac" class="btn text"><i data-i="upload"></i>Importer un PDF de VAC</button></div>
+      <div class="card"><div class="title">Carte OACI</div>
+        <div class="sup">Ta carte de fond, importée en PDF puis calée sur 2 points ou plus.</div>
+        <button id="btn-import" class="btn tonal"><i data-i="add"></i>Importer une carte OACI</button></div>
       <div id="maps-list"></div>
     </section>
-    <button id="btn-import" class="fab ext" style="display:none"><i data-i="add"></i>Carte OACI</button>
 
     <section id="setui" class="screen">
       <header class="appbar"><h1>Réglages</h1></header>
@@ -126,6 +134,18 @@
       <div class="card"><div class="title">Diagnostic</div><pre id="diag" class="sup" style="white-space:pre-wrap;margin:6px 0 0;font:12px/18px ui-monospace,monospace"></pre></div>
       <div class="card"><div class="title">À propos</div>
         <div class="sup">VFR Prévol · aide à la préparation et à la navigation. Elle ne remplace ni les cartes, ni les NOTAM, ni les documents officiels en vigueur.</div></div>
+    
+      <div class="card"><div class="title">Espaces aériens</div>
+        <div class="li"><div><div class="title">Afficher sur la carte</div><div id="asp-sub" class="sup">Aucune donnée</div></div><label class="sw"><input id="sw-asp" type="checkbox" checked><span></span></label></div>
+        <label class="tf" style="margin-top:14px"><span>Masquer si le plancher dépasse</span><select id="sel-ceil"><option value="6500">6 500 ft</option><option value="11500">FL115</option><option value="19500">FL195</option><option value="99999">Rien (tout afficher)</option></select></label>
+        <div class="li" style="margin-top:12px"><div><div class="title">Alertes en vol</div><div class="sup">Prévient jusqu’à 3 minutes avant l’entrée dans un espace contrôlé (classes A à D), une zone R/D/P, une RMZ ou une TMZ</div></div><label class="sw"><input id="sw-aspalert" type="checkbox" checked><span></span></label></div>
+        <div class="li"><div class="title">Bip sonore</div><label class="sw"><input id="sw-aspsound" type="checkbox"><span></span></label></div>
+        <div class="actions"><button id="btn-asp-dl" class="btn tonal">Télécharger (openAIP)</button><button id="btn-asp-imp" class="btn text">Importer un fichier</button></div>
+        <div id="asp-msg" class="sup"></div>
+        <div class="sup" style="margin-top:6px">Données officielles : télécharge gratuitement « Données aéronautiques XML AIRAC » sur le site du SIA, puis importe le fichier ZIP tel quel. Il met aussi à jour les terrains, pistes et fréquences. Formats acceptés : ZIP/XML du SIA, OpenAIR, GeoJSON.</div></div>
+      <div class="card"><div class="title">Météo avancée</div>
+        <div class="li"><div><div class="title">SIGMET sur la carte</div><div id="sigmet-sub" class="sup">Désactivé</div></div><label class="sw"><input id="sw-sigmet" type="checkbox"><span></span></label></div>
+        <div class="sup" style="margin-top:6px">Les vents en altitude sur 24 h sont dans l’onglet Prévol (bouton « Vents en altitude »).</div></div>
     </section>
   </main>
 </div>
@@ -137,6 +157,8 @@
   <div id="ad-body"></div>
   <div class="adactions"><button id="ad-vac" class="btn filled"><i data-i="layers"></i>VAC sur la carte</button><button id="ad-read" class="btn tonal"><i data-i="pdf"></i>Lire</button><button id="ad-direct" class="btn tonal"><i data-i="navigation"></i>Direct</button><button id="ad-route" class="btn tonal"><i data-i="add"></i>Route</button><button id="ad-qnh" class="btn text">Utiliser le QNH</button></div>
 </div>
+<div id="profui" class="ovl" hidden><header class="appbar"><h1>Coupe verticale</h1><button id="prof-close" class="btn text">Fermer</button></header><div id="prof-body" class="ovlbody"></div></div>
+<div id="windui" class="ovl" hidden><header class="appbar"><h1>Vents en altitude</h1><button id="wind-close" class="btn text">Fermer</button></header><div id="wind-body" class="ovlbody"></div></div>
 <div id="vacview" hidden>
   <header class="appbar small"><button id="vac-close" class="icon-btn" aria-label="Fermer"><i data-i="close"></i></button><h1 id="vac-title">VAC</h1><button id="vac-overlay" class="btn tonal">Superposer</button></header>
   <div id="vmap"></div>
@@ -153,5 +175,5 @@
     <div id="c-list"></div><div id="c-info" class="sup"></div>
   </div>
 </div>
-<script src="lib/capacitor.js"></script><script src="lib/maplibre-gl.js"></script><script src="js/geodesy.js"></script><script src="js/theme.js"></script><script src="js/sensors.js"></script><script src="js/airac-db.js"></script><script src="js/wmm.js"></script><script src="js/notam.js"></script><script src="js/maps.js"></script><script src="js/vacgeo.js"></script><script src="js/aero.js"></script><script src="js/winds.js"></script><script src="js/nav.js"></script><script src="js/app.js"></script><script src="js/briefing.js"></script><script src="js/ota.js"></script>
+<script src="lib/capacitor.js"></script><script src="lib/maplibre-gl.js"></script><script src="js/geodesy.js"></script><script src="js/theme.js"></script><script src="js/sensors.js"></script><script src="js/airac-db.js"></script><script src="js/wmm.js"></script><script src="js/notam.js"></script><script src="js/maps.js"></script><script src="js/vacgeo.js"></script><script src="js/aero.js"></script><script src="js/winds.js"></script><script src="js/airparse.js"></script><script src="js/airspace.js"></script><script src="js/wx.js"></script><script src="js/nav.js"></script><script src="js/app.js"></script><script src="js/briefing.js"></script><script src="js/ota.js"></script>
 </body></html>

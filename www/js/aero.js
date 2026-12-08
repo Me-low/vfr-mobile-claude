@@ -111,7 +111,8 @@ const Vac = (() => {
   const folder = d => `eAIP_${String(d.getUTCDate()).padStart(2, '0')}_${MON[d.getUTCMonth()]}_${d.getUTCFullYear()}`;
   function urls(icao) {   // dossier = date du cycle AIRAC (en cours, puis précédent si pas encore / plus en ligne)
     const cur = AirDB.airac(), prev = AirDB.airac(new Date(cur.start.getTime() - 864e5)), out = [];
-    for (const c of [cur, prev]) for (const base of ['media/dvd', 'dvd']) out.push(`https://www.sia.aviation-civile.gouv.fr/${base}/${folder(c.start)}/Atlas-VAC/PDF_AIPparSSection/VAC/AD/AD-2.${icao}.pdf`);
+    const bases = ['media/dvd', 'dvd']; try { if (localStorage.getItem('vfr.vac.base') === 'dvd') bases.reverse(); } catch { }
+    for (const c of [cur, prev]) for (const base of bases) out.push(`https://www.sia.aviation-civile.gouv.fr/${base}/${folder(c.start)}/Atlas-VAC/PDF_AIPparSSection/VAC/AD/AD-2.${icao}.pdf`);
     return out;
   }
   let vmap = null, st = null, busy = false, report = '';
@@ -120,16 +121,17 @@ const Vac = (() => {
     if (old && old.id !== id) {
       try { await PdfMap.remove({ id: old.id }); } catch { } delete reg[icao];
       Maps.st.items = Maps.st.items.filter(i => i.file !== old.id);   // cartes VAC de l'ancien cycle : leur PDF n'existe plus
-      if (!Maps.st.items.some(i => i.id === Maps.st.vac)) Maps.st.vac = null; Maps.save(); renderMaps();
+      Maps.clean(); Maps.save(); renderMaps();
     }
     const r = await PdfMap.download({ id, urls: urls(icao) });
+    try { if (r.url) localStorage.setItem('vfr.vac.base', /\/media\/dvd\//.test(r.url) ? 'media/dvd' : 'dvd'); } catch { }
     const cycle = (r.url.match(/eAIP_(\d\d_[A-Z]{3}_\d{4})/) || [])[1], prev = reg[icao] && reg[icao].id === id ? reg[icao] : {};
     reg[icao] = Object.assign(prev, { id, pages: r.pages, cycle: cycle || prev.cycle || '', page: prev.page || 0 }); localStorage.setItem(KEY, JSON.stringify(reg)); return { id, r };
   }
   async function georef(icao, id) {   // lecture des graduations bleues et des étiquettes dans le PDF (VacGeo), résultat gardé pour ce cycle
     const e = reg[icao]; if (e.geo && e.geo.id === id) return e.geo;
-    const bytes = Uint8Array.from(atob((await PdfMap.read({ id })).data), c => c.charCodeAt(0)); await new Promise(r => setTimeout(r, 30));
-    const a = VacGeo.analyse(bytes), lines = [];
+    const bytes = new Uint8Array(b64buf((await PdfMap.read({ id })).data));
+    const a = await VacGeo.analyseAsync(bytes), lines = [];
     const pages = a.pages.map((p, i) => { const o = { ok: !!p.ok, reason: p.reason || '', label: p.label || `Page ${i + 1}` };
       if (p.ok) { try { o.model = affineModel(p, p.W, p.H); modelMeta(o.model); } catch (err) { o.ok = false; o.reason = String(err.message || err); delete o.model; } }
       lines.push(`p.${i + 1} : ${o.ok ? `✓ ±${o.model.rms} m (${p.nLat}+${p.nLon} amorces, échelle ${p.echelle.toFixed(1)} m/pt)` : o.reason}`); return o; });

@@ -1,6 +1,6 @@
 // Vents prévus en altitude (Open-Meteo : gratuit, sans clé) interpolés à l'altitude et à l'heure du vol, branche par branche
 const Winds = (() => {
-  const LV = [1000, 975, 950, 925, 900, 850, 800, 700], KEY = 'vfr.winds.v1';
+  const LV = [1000, 975, 950, 925, 900, 850, 800, 700, 600, 500], KEY = 'vfr.winds.v1';
   const VARS = ['wind_speed_10m', 'wind_direction_10m'].concat(...LV.map(l => [`wind_speed_${l}hPa`, `wind_direction_${l}hPa`, `geopotential_height_${l}hPa`]));
   const mkUrl = pts => `https://api.open-meteo.com/v1/forecast?latitude=${pts.map(p => p[0].toFixed(3)).join(',')}&longitude=${pts.map(p => p[1].toFixed(3)).join(',')}&hourly=${VARS.join(',')}&wind_speed_unit=kn&timezone=GMT&forecast_days=3`;
   const toUV = (spd, dir) => [-spd * Math.sin(rad(dir)), -spd * Math.cos(rad(dir))];   // vent = d'où il vient
@@ -34,5 +34,9 @@ const Winds = (() => {
     if (!res) return null;
     return mids.map((m, i) => { const w = windAt(res[i], m.t, altFt); return w ? { dir: w.dir, spd: w.spd, src: 'auto' } : null; });
   }
-  return { windAt, legWinds };
+  async function point(lat, lon) {   // prévision brute pour un point (tableau des vents en altitude)
+    const j = JSON.parse(await (await fetch(mkUrl([[lat, lon]]))).text()), r = Array.isArray(j) ? j[0] : j;
+    if (!r || !r.hourly) throw new Error((j && j.reason) || 'réponse inattendue'); return r;
+  }
+  return { windAt, legWinds, point, LV };
 })();

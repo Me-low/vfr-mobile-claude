@@ -7,6 +7,10 @@ const norm = a => ((a % 360) + 360) % 360, dAng = (a, b) => ((a - b + 540) % 360
 const baroAlt = (h, ref) => 145366.45 * (1 - Math.pow(h / ref, 0.190284));
 
 // Télémétrie (texte) ; la carte est animée séparément dans frame()
+function curAltFt() {   // altitude utilisée pour les alertes d'espaces aériens (QNH si baromètre, sinon GPS)
+  if (S.hpa) return baroAlt(S.hpa, +$('in-qnh').value || 1013.25);
+  return S.altGps != null ? S.altGps * 3.28084 : null;
+}
 function refresh() {
   const gps = S.gs != null && S.gs >= gsMin() && S.trk != null;
   S.hdgTarget = gps ? S.trk : (S.hdgMag != null ? norm(S.hdgMag + mv()) : null);
@@ -60,7 +64,7 @@ function setOaci(tiles, m) {
   const oaciMaxZ = isPdf ? Math.max(m.maxzoom || 12, 16) : m.maxzoom;
   const oaciTileSz = isPdf ? 512 : m.tileSize;
   map.addSource('oaci', { type: 'raster', tileSize: oaciTileSz, minzoom: m.minzoom, maxzoom: oaciMaxZ, bounds: m.bounds, tiles: [tiles] });
-  map.addLayer({ id: 'oaci', type: 'raster', source: 'oaci', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, map.getLayer('vac') ? 'vac' : 'airports');
+  map.addLayer({ id: 'oaci', type: 'raster', source: 'oaci', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, vacLayerIds()[0] || (map.getLayer('asp-fill') ? 'asp-fill' : 'airports'));
   if ($('maprot').style.display === 'none') pendingFit = true; else fitChart();
   drawAirports(); applyMapTheme();
 }
@@ -110,32 +114,61 @@ function renderVacSwitcher(activeItem) {
   }, { passive: true });
 })();
 
-async function loadVac() {   // carte d'aérodrome (VAC) par-dessus la carte OACI : pleine qualité permanente sans LOD
+// ---- VAC : plusieurs cartes d'aérodrome affichées en même temps, chacune sur sa propre couche « vac:<id> » ----
+const VAC_MINZ = 10.5;   // affichage automatique : la VAC apparaît progressivement entre le zoom 10 et 11, et s'efface en dézoomant
+const vacPending = new Set();
+const vacLayerIds = () => (map && map.getStyle ? map.getStyle().layers.map(l => l.id).filter(id => id.startsWith('vac:')) : []);
+const vacOpacityExpr = () => { const op = Maps.st.vacOpacity ?? 0.85; return Maps.st.vacAuto !== false ? ['interpolate', ['linear'], ['zoom'], VAC_MINZ - 0.5, 0, VAC_MINZ + 0.5, op] : op; };
+function applyVacLook() {   // opacité (curseur du menu Cartes) et mode auto, sur toutes les VAC déjà à l'écran
+  if (!map) return; const e = vacOpacityExpr();
+  for (const l of vacLayerIds()) map.setPaintProperty(l, 'raster-opacity', e);
+}
+let vacSoonT = 0;
+function loadVacSoon() { clearTimeout(vacSoonT); vacSoonT = setTimeout(loadVac, 250); }
+async function loadVac() {
   if (!map || !map.getSource || !map.getSource('airports')) return;
-  if (map.getLayer('vac')) map.removeLayer('vac');
-  if (map.getSource('vac')) map.removeSource('vac');
-  const it = Maps.vacItem(); $('btn-vac').style.display = $('btn-vacfit').style.display = it ? 'grid' : 'none';
-  renderVacSwitcher(it);
-  if (!it) return;
-  const targetId = it.id;
-  let m; try { m = modelMeta(it.model); } catch { return; }
-  const vis = vacShown ? 'visible' : 'none';
-  const op = Maps.st.vacOpacity ?? 0.85;
-  if (PdfMap && PdfMap.vacImage) {
-    try {
-      const img = await PdfMap.vacImage({ id: it.file || it.id, page: it.page || 0, model: it.model, maxPx: 3200 });
-      if (Maps.vacItem()?.id !== targetId) return;
-      if (map.getLayer('vac')) map.removeLayer('vac');
-      if (map.getSource('vac')) map.removeSource('vac');
-      const [w, s, e, n] = img.bounds;
-      map.addSource('vac', { type: 'image', url: 'data:image/webp;base64,' + img.data, coordinates: [[w, n], [e, n], [e, s], [w, s]] });
-      map.addLayer({ id: 'vac', type: 'raster', source: 'vac', layout: { visibility: vis }, paint: { 'raster-opacity': op, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, 'airports');
-      return;
-    } catch { }
+  const shown = Maps.vacItems(), auto = Maps.st.vacAuto !== false;
+  if (auto && shown.length > 1) {   // plusieurs VAC : le sélecteur de pages suit celle qui est sous le centre de l'écran
+    const c = map.getCenter(), sous = shown.find(it => { try { const b = modelMeta(it.model).bounds; return c.lng >= b[0] && c.lng <= b[2] && c.lat >= b[1] && c.lat <= b[3]; } catch { return false; } });
+    if (sous && sous.id !== Maps.st.vac) Maps.st.vac = sous.id;
   }
-  const vacZ = Math.max(m.maxzoom || 15, 16);
-  map.addSource('vac', { type: 'raster', tileSize: 512, minzoom: vacZ, maxzoom: vacZ, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
-  map.addLayer({ id: 'vac', type: 'raster', source: 'vac', layout: { visibility: vis }, paint: { 'raster-opacity': op, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, 'airports');
+  const prim = Maps.vacItem(); $('btn-vac').style.display = $('btn-vacfit').style.display = prim ? 'grid' : 'none';
+  const swKey = (prim && prim.id) + '|' + vacShown + '|' + Maps.st.items.length; if (renderVacSwitcher.last !== swKey) { renderVacSwitcher.last = swKey; renderVacSwitcher(prim); }
+  const layers = vacLayerIds();
+  if (!vacShown) { for (const l of layers) map.setLayoutProperty(l, 'visibility', 'none'); return; }
+  const z = map.getZoom(), bnd = map.getBounds(), want = new Set();
+  for (const it of shown) {
+    if (auto) {   // on ne charge que ce qui est à portée d'écran : peu de mémoire même avec beaucoup de VAC
+      if (z < VAC_MINZ - 1) continue;
+      try { const b = modelMeta(it.model).bounds; if (b[2] < bnd.getWest() || b[0] > bnd.getEast() || b[3] < bnd.getSouth() || b[1] > bnd.getNorth()) continue; } catch { continue; }
+    }
+    want.add(it.id);
+  }
+  for (const l of layers) { const id = l.slice(4); if (!want.has(id)) { map.removeLayer(l); if (map.getSource(l)) map.removeSource(l); } else map.setLayoutProperty(l, 'visibility', 'visible'); }
+  applyVacLook();
+  await Promise.all(shown.filter(it => want.has(it.id) && !map.getLayer('vac:' + it.id) && !vacPending.has(it.id)).map(addVacLayer));
+}
+async function addVacLayer(it) {
+  const lid = 'vac:' + it.id; vacPending.add(it.id);
+  try {
+    let m; try { m = modelMeta(it.model); } catch { return; }
+    const still = () => vacShown && Maps.vacItems().some(i => i.id === it.id) && !map.getLayer(lid);
+    const paint = { 'raster-opacity': vacOpacityExpr(), 'raster-fade-duration': 0, 'raster-resampling': 'linear' };
+    if (PdfMap && PdfMap.vacImage) {
+      try {
+        const img = await PdfMap.vacImage({ id: it.file || it.id, page: it.page || 0, model: it.model, maxPx: 3200 });
+        if (!still()) return;
+        const [w, s, e, n] = img.bounds;
+        map.addSource(lid, { type: 'image', url: 'data:image/webp;base64,' + img.data, coordinates: [[w, n], [e, n], [e, s], [w, s]] });
+        map.addLayer({ id: lid, type: 'raster', source: lid, paint }, map.getLayer('asp-fill') ? 'asp-fill' : 'airports');
+        return;
+      } catch { }
+    }
+    if (!still()) return;
+    const vacZ = Math.max(m.maxzoom || 15, 16);
+    map.addSource(lid, { type: 'raster', tileSize: 512, minzoom: vacZ, maxzoom: vacZ, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
+    map.addLayer({ id: lid, type: 'raster', source: lid, paint }, map.getLayer('asp-fill') ? 'asp-fill' : 'airports');
+  } finally { vacPending.delete(it.id); }
 }
 function fitVac() {   // cadre la carte d'aérodrome affichée (et arrête le suivi GPS)
   const it = Maps.vacItem(); if (!it || !it.model || !map) return;
@@ -145,11 +178,10 @@ function fitVac() {   // cadre la carte d'aérodrome affichée (et arrête le su
   map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 70, left: 30, right: 30, bottom: hudPad() + 30 }, maxZoom: 16 });
 }
 $('btn-vacfit').onclick = fitVac;
-$('btn-vac').onclick = () => {
+$('btn-vac').onclick = () => {   // masque / réaffiche toutes les VAC d'un coup
   vacShown = !vacShown;
-  if (map.getLayer('vac')) map.setLayoutProperty('vac', 'visibility', vacShown ? 'visible' : 'none');
   $('btn-vac').classList.toggle('on', vacShown);
-  renderVacSwitcher(Maps.vacItem());
+  loadVac();
 };
 async function loadActiveMap() {
   const it = Maps.active();
@@ -166,6 +198,7 @@ function initMap() {
   map.on('load', () => {
     for (const id of ['airports', 'bzones', 'bpts', 'navline', 'acc', 'trail', 'ahead', 'aheadpts', 'route', 'routepts']) map.addSource(id, { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'airports', type: 'circle', source: 'airports', paint: { 'circle-radius': 12, 'circle-color': ['match', ['get', 'cat'], 'VFR', '#2e7d32', 'MVFR', '#1565c0', 'IFR', '#c62828', 'LIFR', '#ad1457', '#facc15'], 'circle-opacity': ['match', ['get', 'cat'], '', .1, .3], 'circle-stroke-color': ['match', ['get', 'cat'], 'VFR', '#2e7d32', 'MVFR', '#1565c0', 'IFR', '#c62828', 'LIFR', '#ad1457', '#facc15'], 'circle-stroke-width': 2, 'circle-stroke-opacity': .85 } });
+    try { Air.attach(map); Wx.attach(map); } catch (e) { console.error('couches espaces aériens / SIGMET', e); }
     const zc = ['match', ['get', 'status'], 'ACTIVE', '#e53935', 'PLANIFIEE', '#fb8c00', '#fdd835'];
     map.addLayer({ id: 'bzones-fill', type: 'fill', source: 'bzones', paint: { 'fill-color': zc, 'fill-opacity': 0.26 } }, 'airports');
     map.addLayer({ id: 'bzones-line', type: 'line', source: 'bzones', paint: { 'line-color': zc, 'line-width': 2.5 } }, 'airports');
@@ -181,7 +214,7 @@ function initMap() {
     map.addLayer({ id: 'ahead', type: 'line', source: 'ahead', paint: { 'line-color': '#22d3ee', 'line-width': 3.5 } });
     map.addLayer({ id: 'aheadpts', type: 'circle', source: 'aheadpts', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#0891b2', 'circle-stroke-width': 2 } });
     map.on('click', 'airports', e => { Aero.open(e.features[0].properties.icao); });   // fiche terrain : météo + VAC
-    map.on('moveend', e => { if (e.originalEvent || !follow) Aero.prefetchSoon(); }); Aero.prefetchSoon();   // pas à chaque recentrage automatique
+    map.on('moveend', e => { loadVacSoon(); if (e.originalEvent || !follow) Aero.prefetchSoon(); }); Aero.prefetchSoon();   // pas à chaque recentrage automatique
     const el = document.createElement('div');
     el.innerHTML = '<svg viewBox="-14 -14 28 28" width="48" height="48"><circle r="13" fill="#2563eb" fill-opacity=".25"/><path d="M0-12 L9 10 L0 6 L-9 10Z" fill="#2563eb" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>';
     me = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' });
@@ -241,6 +274,7 @@ function onGps(p) {
   }
   refresh(); if (!route.length) autoDecl(S.lat, S.lon);
   Nav.update(S.lat, S.lon, S.gs || 0, S.trk);
+  Air.check(S.lat, S.lon, S.trk, S.gs || 0, curAltFt());
 }
 async function startGps() {
   gpsSt('GPS : demande d’autorisation…');
@@ -344,13 +378,13 @@ try { const f = JSON.parse(localStorage.getItem('vfr.fuel')); if (f) { $('in-con
 // ---------- Base aéro / AIRAC ----------
 function renderAirac() { const s = AirDB.status(); $('airac').className = s.lvl; $('airac').textContent = '● ' + s.txt; }
 $('btn-db').onclick = async () => { $('airac').textContent = 'Mise à jour…'; const ok = await AirDB.ensureFresh(true); renderAirac(); if (!ok) $('airac').textContent += ' (échec : réseau ?)'; drawAirports(); };
+Air.bindUi(); Wx.bindUi(); Air.load();
 renderAirac(); AirDB.ensureFresh().then(() => { renderAirac(); drawAirports(); });
 
 const PANELS = { map: 'maprot', prevol: 'prevol', maps: 'mapsui', brief: 'briefui', set: 'setui' };
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b));
   for (const [t, id] of Object.entries(PANELS)) $(id).style.display = b.dataset.t === t ? 'block' : 'none';
-  $('btn-import').style.display = b.dataset.t === 'maps' ? 'inline-flex' : 'none';
   if (b.dataset.t === 'map') setTimeout(() => { if (map) { map.resize(); if (pendingFit) fitChart(); } }, 60);
 });
 initMap();
@@ -384,6 +418,8 @@ $('sw-awake').onchange = e => { localStorage.setItem('vfr.awake', e.target.check
 document.addEventListener('visibilitychange', keepAwake); keepAwake();
 const AppPlug = plug('App');
 if (AppPlug) AppPlug.addListener('backButton', () => {   // retour : ferme le calage, revient à la carte, puis met en arrière-plan (jamais de fermeture accidentelle en vol)
+  if (!$('profui').hidden) return ($('profui').hidden = true);
+  if (!$('windui').hidden) return ($('windui').hidden = true);
   if (Vac.isOpen()) return Vac.close();
   if (!$('calib').hidden) return $('c-cancel').onclick();
   if (Aero.isOpen()) return Aero.close();

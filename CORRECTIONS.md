@@ -13,6 +13,26 @@
 - plugins/capacitor-netsession/.../NetSessionPlugin.java : cookies SOFIA, en-tête set-cookie insensible à la casse
 - .github/workflows/build-apk.yml : clé de signature debug stable, largeHeap, déploiement Pages non bloquant
 
+## Espaces aériens, alertes, coupe verticale, données SIA, météo avancée
+- NOUVEAUX : www/js/airparse.js, www/js/airspace.js, www/js/wx.js
+- www/index.html, www/css/app.css : cartes « Espaces aériens » et « Météo avancée » dans Réglages, boutons « Coupe verticale » et « Vents en altitude » dans Prévol, bandeau d'alerte sur la carte
+- www/js/app.js : couches branchées sur la carte, alertes à chaque point GPS, bouton retour
+- www/js/airac-db.js : les terrains, pistes et fréquences du SIA (si importés) priment sur OurAirports
+- www/js/winds.js : niveaux de vent jusqu'à 500 hPa (environ FL180)
+- plugins/capacitor-pdfmap/.../PdfMapPlugin.java : lecture de fichiers binaires (ZIP du SIA)
+
+## Menu Cartes et VAC
+- www/index.html, www/js/maps.js, www/css/app.css : menu Cartes refait (une fiche par aérodrome avec ses pages, curseur d'opacité, interrupteur « affichage automatique », boutons inutiles supprimés : « Calage .json », bouton flottant « Carte OACI »)
+- www/js/app.js : plusieurs VAC affichées en même temps (une couche par VAC), apparition/disparition automatique selon le zoom et la vue
+
+## Optimisations de vitesse
+- www/js/maps.js : file d'attente des tuiles de carte (3 en parallèle, les plus récentes d'abord, tuiles sorties de l'écran abandonnées), décodage base64 plus rapide
+- www/js/vacgeo.js, www/js/aero.js : analyse des graduations VAC dans un Web Worker (écran non figé), adresse SIA qui a marché mémorisée
+- plugins/capacitor-pdfmap/.../PdfMapPlugin.java : tuiles servies par 3 fils parallèles (le cache disque n'attend plus un rendu), WebP VAC qualité 90
+
+## Mise à jour automatique du dépôt (depuis le téléphone)
+- .github/workflows/build-apk.yml : si un fichier `patch.zip` est déposé à la racine du dépôt, la compilation l'applique toute seule (le dépôt devient le contenu du zip, fichiers supprimés compris), le commit, puis compile l'APK. Ce fichier workflow doit être remplacé une fois à la main.
+
 ## Fichiers supprimés (doublons inutiles)
 - PdfMapPlugin.java, TileWarp.java (racine)
 - plugins/capacitor-pdfmap/PdfMapPlugin.java et TileWarp.java (hors du dossier android/)
