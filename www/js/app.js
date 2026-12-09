@@ -69,35 +69,8 @@ function setOaci(tiles, m) {
   drawAirports(); applyMapTheme();
 }
 let vacShown = true;
-function renderVacSwitcher(activeItem) {
-  const wrap = $('vac-switcher'), pills = $('vac-pills');
-  if (!wrap || !pills) return;
-  const grp = activeItem && (activeItem.vacGroup || (activeItem.id.match(/^(vac-[A-Z0-9]{4})-p\d+/) || [])[1]);
-  const siblings = (vacShown && grp)
-    ? Maps.st.items.filter(i => i.kind === 'vac' && i.model && (i.vacGroup === grp || i.id.startsWith(grp + '-p'))).sort((a, b) => (a.page || 0) - (b.page || 0))
-    : [];
-  if (siblings.length <= 1) {
-    if (!wrap.hidden) { wrap.hidden = true; hpT = -1e9; }
-    return;
-  }
-  if (wrap.hidden) { wrap.hidden = false; hpT = -1e9; }
-  pills.innerHTML = siblings.map(s => {
-    const on = s.id === activeItem.id;
-    const lbl = s.pageLabel || `Page ${(s.page || 0) + 1}`;
-    return `<button type="button" class="${on ? 'on' : ''}" role="tab" aria-selected="${on}" data-id="${s.id}">
-      <svg viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
-      <span>${lbl}</span>
-    </button>`;
-  }).join('');
-  pills.querySelectorAll('button').forEach(b => b.onclick = () => {
-    const target = Maps.st.items.find(i => i.id === b.dataset.id);
-    if (target && target.id !== Maps.st.vac) {
-      if (navigator.vibrate) navigator.vibrate(10);
-      activate(target, true).then(() => {   // l'autre carte est ailleurs que la vue actuelle : on s'y recentre
-        try { const bb = modelMeta(target.model).bounds, c = map.getCenter(); if (c.lng < bb[0] || c.lng > bb[2] || c.lat < bb[1] || c.lat > bb[3]) fitVac(); } catch { }
-      });
-    }
-  });
+function renderVacSwitcher() {   // l'ancienne pilule du haut est remplacée par une commande sur chaque VAC (voir renderVacCtl)
+  const wrap = $('vac-switcher'); if (wrap && !wrap.hidden) { wrap.hidden = true; hpT = -1e9; }
 }
 
 // Swipe gauche/droite sur la pilule Material 3 pour basculer entre les cartes de la VAC
@@ -115,45 +88,98 @@ function renderVacSwitcher(activeItem) {
 })();
 
 // ---- VAC : plusieurs cartes d'aérodrome affichées en même temps, chacune sur sa propre couche « vac:<id> » ----
-const VAC_MINZ = 10.5;   // affichage automatique : la VAC apparaît progressivement entre le zoom 10 et 11, et s'efface en dézoomant
-const vacPending = new Set();
+// Affichage automatique : chaque VAC apparaît quand elle occupe assez de place à l'écran. Le seuil est calculé d'après sa taille
+// réelle (une grande carte apparaît de plus loin qu'une petite).
+const vacPending = new Set(), vacZonCache = {};
 const vacLayerIds = () => (map && map.getStyle ? map.getStyle().layers.map(l => l.id).filter(id => id.startsWith('vac:')) : []);
-const vacOpacityExpr = () => { const op = Maps.st.vacOpacity ?? 0.85; return Maps.st.vacAuto !== false ? ['interpolate', ['linear'], ['zoom'], VAC_MINZ - 0.5, 0, VAC_MINZ + 0.5, op] : op; };
+function vacZon(it) {   // zoom où la racine carrée de sa surface vaut 60 % du petit côté de l'écran
+  if (vacZonCache[it.id] != null) return vacZonCache[it.id];
+  let z = 10;
+  try {
+    const b = modelMeta(it.model).bounds, la = (b[1] + b[3]) / 2, wm = AirParse.dist(la, b[0], la, b[2]), hm = AirParse.dist(b[1], b[0], b[3], b[0]);
+    const ref = Math.min(window.innerWidth || 400, window.innerHeight || 800) || 400;
+    z = Math.log2(0.6 * ref * 40075016.686 * Math.cos(la * Math.PI / 180) / (512 * Math.sqrt(Math.max(wm, 50) * Math.max(hm, 50))));
+  } catch { }
+  return (vacZonCache[it.id] = Math.max(3, Math.min(15, z)));
+}
+function vacOpacityExpr(it) {
+  const op = Maps.st.vacOpacity ?? 0.85; if (Maps.st.vacAuto === false || !it) return op;
+  const z0 = vacZon(it); return ['interpolate', ['linear'], ['zoom'], z0, 0, z0 + 1, op];
+}
 function applyVacLook() {   // opacité (curseur du menu Cartes) et mode auto, sur toutes les VAC déjà à l'écran
-  if (!map) return; const e = vacOpacityExpr();
-  for (const l of vacLayerIds()) map.setPaintProperty(l, 'raster-opacity', e);
+  if (!map) return;
+  for (const l of vacLayerIds()) map.setPaintProperty(l, 'raster-opacity', vacOpacityExpr(Maps.st.items.find(i => i.id === l.slice(4))));
 }
 let vacSoonT = 0;
 function loadVacSoon() { clearTimeout(vacSoonT); vacSoonT = setTimeout(loadVac, 250); }
 async function loadVac() {
   if (!map || !map.getSource || !map.getSource('airports')) return;
   const shown = Maps.vacItems(), auto = Maps.st.vacAuto !== false;
-  if (auto && shown.length > 1) {   // plusieurs VAC : le sélecteur de pages suit celle qui est sous le centre de l'écran
-    const c = map.getCenter(), sous = shown.find(it => { try { const b = modelMeta(it.model).bounds; return c.lng >= b[0] && c.lng <= b[2] && c.lat >= b[1] && c.lat <= b[3]; } catch { return false; } });
-    if (sous && sous.id !== Maps.st.vac) Maps.st.vac = sous.id;
-  }
   const prim = Maps.vacItem(); $('btn-vac').style.display = $('btn-vacfit').style.display = prim ? 'grid' : 'none';
-  const swKey = (prim && prim.id) + '|' + vacShown + '|' + Maps.st.items.length; if (renderVacSwitcher.last !== swKey) { renderVacSwitcher.last = swKey; renderVacSwitcher(prim); }
+  renderVacSwitcher();
   const layers = vacLayerIds();
-  if (!vacShown) { for (const l of layers) map.setLayoutProperty(l, 'visibility', 'none'); return; }
+  if (!vacShown) { for (const l of layers) map.setLayoutProperty(l, 'visibility', 'none'); renderVacCtl(); return; }
   const z = map.getZoom(), bnd = map.getBounds(), want = new Set();
   for (const it of shown) {
-    if (auto) {   // on ne charge que ce qui est à portée d'écran : peu de mémoire même avec beaucoup de VAC
-      if (z < VAC_MINZ - 1) continue;
+    if (auto) {   // on ne charge que ce qui est assez grand à l'écran et dans la vue : peu de mémoire même avec beaucoup de VAC
+      if (z < vacZon(it) - 1.2) continue;
       try { const b = modelMeta(it.model).bounds; if (b[2] < bnd.getWest() || b[0] > bnd.getEast() || b[3] < bnd.getSouth() || b[1] > bnd.getNorth()) continue; } catch { continue; }
     }
     want.add(it.id);
   }
   for (const l of layers) { const id = l.slice(4); if (!want.has(id)) { map.removeLayer(l); if (map.getSource(l)) map.removeSource(l); } else map.setLayoutProperty(l, 'visibility', 'visible'); }
   applyVacLook();
-  await Promise.all(shown.filter(it => want.has(it.id) && !map.getLayer('vac:' + it.id) && !vacPending.has(it.id)).map(addVacLayer));
+  const todo = shown.filter(it => want.has(it.id) && !map.getLayer('vac:' + it.id) && !vacPending.has(it.id));
+  renderVacCtl();
+  await Promise.all(todo.map(addVacLayer));
+  renderVacCtl();
 }
+// ---- commande locale à chaque VAC : nom (recentre), pages, masquer. Suit la VAC à l'écran (reste dans la partie visible).
+const vacCtl = new Map();
+const vacLabel = it => { const g = Maps.groupOf(it); return /^vac-/.test(g) ? g.slice(4) : String(it.name || 'VAC').slice(0, 14); };
+function renderVacCtl() {
+  const box = $('vacctl'); if (!box || !map) return;
+  const shown = vacShown ? Maps.vacItems().filter(it => map.getLayer('vac:' + it.id) || vacPending.has(it.id)) : [], keep = new Set(shown.map(i => Maps.groupOf(i)));
+  for (const [g, el] of vacCtl) if (!keep.has(g)) { el.remove(); vacCtl.delete(g); }
+  for (const it of shown) {
+    const g = Maps.groupOf(it), pages = Maps.st.items.filter(i => i.kind === 'vac' && i.model && Maps.groupOf(i) === g).sort((a, b) => (a.page || 0) - (b.page || 0));
+    let el = vacCtl.get(g); if (!el) { el = document.createElement('div'); el.className = 'vc'; box.appendChild(el); vacCtl.set(g, el); }
+    const sig = it.id + '|' + pages.map(p => p.id).join() + '|' + vacPending.has(it.id);
+    if (el.dataset.sig === sig) continue; el.dataset.sig = sig; el.dataset.g = g;
+    el.innerHTML = `<button class="nm" data-a="fit" data-id="${it.id}">${escM(vacLabel(it))}${vacPending.has(it.id) ? ' …' : ''}</button>` +
+      (pages.length > 1 ? pages.map(p => `<button class="${p.id === it.id ? 'on' : ''}" data-a="page" data-id="${p.id}">${escM(p.pageLabel || 'p.' + ((p.page || 0) + 1))}</button>`).join('') : '') +
+      `<button class="x" data-a="hide" data-id="${it.id}" aria-label="Masquer cette VAC">✕</button>`;
+  }
+  placeVacCtl();
+}
+function placeVacCtl() {
+  const box = $('vacctl'); if (!box || !map || !vacCtl.size) return;
+  const W = box.clientWidth, H = box.clientHeight, top = 64, bot = (typeof hudPad === 'function' ? hudPad() : 120) + 8, placed = [], z = map.getZoom();
+  for (const [g, el] of vacCtl) {
+    const it = Maps.vacItems().find(i => Maps.groupOf(i) === g); let b; try { b = modelMeta(it.model).bounds; } catch { el.style.display = 'none'; continue; }
+    if (Maps.st.vacAuto !== false && z < vacZon(it) + 0.3) { el.style.display = 'none'; continue; }   // VAC encore (presque) invisible : pas de commande
+    const nw = map.project([b[0], b[3]]), se = map.project([b[2], b[1]]);
+    const x0 = Math.max(Math.min(nw.x, se.x), 8), y0 = Math.max(Math.min(nw.y, se.y), top), x1 = Math.min(Math.max(nw.x, se.x), W - 8), y1 = Math.min(Math.max(nw.y, se.y), H - bot);
+    if (x1 - x0 < 60 || y1 - y0 < 44) { el.style.display = 'none'; continue; }
+    el.style.display = 'flex';
+    const w = el.offsetWidth || 130, h = el.offsetHeight || 36; let x = Math.min(x0 + 6, W - w - 8), y = y0 + 6;
+    for (let k = 0; k < 8 && placed.some(r => x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + h > r.y); k++) y += h + 6;
+    placed.push({ x, y, w, h }); el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+  }
+}
+let vacPlaceRaf = 0;
+$('vacctl').onclick = async e => {
+  const bt = e.target.closest('button'); if (!bt) return; const it = Maps.st.items.find(i => i.id === bt.dataset.id); if (!it) return;
+  if (bt.dataset.a === 'fit') { Maps.st.vac = it.id; fitVac(); }
+  else if (bt.dataset.a === 'hide') { Maps.hide(it); Maps.save(); renderMaps(); loadVac(); }
+  else if (bt.dataset.a === 'page' && !Maps.isShown(it)) { if (navigator.vibrate) navigator.vibrate(10); await activate(it, true); }
+};
 async function addVacLayer(it) {
-  const lid = 'vac:' + it.id; vacPending.add(it.id);
+  const lid = 'vac:' + it.id; vacPending.add(it.id); renderVacCtl(); if (window.vacHold) window.vacHold(1);
   try {
     let m; try { m = modelMeta(it.model); } catch { return; }
     const still = () => vacShown && Maps.vacItems().some(i => i.id === it.id) && !map.getLayer(lid);
-    const paint = { 'raster-opacity': vacOpacityExpr(), 'raster-fade-duration': 0, 'raster-resampling': 'linear' };
+    const paint = { 'raster-opacity': vacOpacityExpr(it), 'raster-fade-duration': 0, 'raster-resampling': 'linear' };
     if (PdfMap && PdfMap.vacImage) {
       try {
         const img = await PdfMap.vacImage({ id: it.file || it.id, page: it.page || 0, model: it.model, maxPx: 3200 });
@@ -166,9 +192,9 @@ async function addVacLayer(it) {
     }
     if (!still()) return;
     const vacZ = Math.max(m.maxzoom || 15, 16);
-    map.addSource(lid, { type: 'raster', tileSize: 512, minzoom: vacZ, maxzoom: vacZ, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
+    map.addSource(lid, { type: 'raster', tileSize: 512, minzoom: Math.max(5, vacZ - 6), maxzoom: vacZ, bounds: m.bounds, tiles: [`pdfmap://${it.id}/{z}/{x}/{y}`] });
     map.addLayer({ id: lid, type: 'raster', source: lid, paint }, map.getLayer('asp-fill') ? 'asp-fill' : 'airports');
-  } finally { vacPending.delete(it.id); }
+  } finally { vacPending.delete(it.id); if (window.vacHold) window.vacHold(-1); }
 }
 function fitVac() {   // cadre la carte d'aérodrome affichée (et arrête le suivi GPS)
   const it = Maps.vacItem(); if (!it || !it.model || !map) return;
@@ -214,7 +240,8 @@ function initMap() {
     map.addLayer({ id: 'ahead', type: 'line', source: 'ahead', paint: { 'line-color': '#22d3ee', 'line-width': 3.5 } });
     map.addLayer({ id: 'aheadpts', type: 'circle', source: 'aheadpts', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#0891b2', 'circle-stroke-width': 2 } });
     map.on('click', 'airports', e => { Aero.open(e.features[0].properties.icao); });   // fiche terrain : météo + VAC
-    map.on('moveend', e => { loadVacSoon(); if (e.originalEvent || !follow) Aero.prefetchSoon(); }); Aero.prefetchSoon();   // pas à chaque recentrage automatique
+    map.on('move', () => { if (!vacPlaceRaf) vacPlaceRaf = requestAnimationFrame(() => { vacPlaceRaf = 0; placeVacCtl(); }); });
+  map.on('moveend', e => { loadVacSoon(); if (e.originalEvent || !follow) Aero.prefetchSoon(); }); Aero.prefetchSoon();   // pas à chaque recentrage automatique
     const el = document.createElement('div');
     el.innerHTML = '<svg viewBox="-14 -14 28 28" width="48" height="48"><circle r="13" fill="#2563eb" fill-opacity=".25"/><path d="M0-12 L9 10 L0 6 L-9 10Z" fill="#2563eb" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>';
     me = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' });

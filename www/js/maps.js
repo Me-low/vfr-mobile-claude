@@ -41,7 +41,7 @@ function parsePos(s) {
 if (PdfMap && typeof maplibregl !== 'undefined') {
   // File d'attente : 3 tuiles en parallèle au plus, la dernière demandée d'abord (ce que l'écran montre maintenant),
   // et une tuile déjà sortie de l'écran (requête annulée par MapLibre) n'est jamais calculée.
-  const tileQ = { wait: [], busy: 0, max: 3 };
+  const tileQ = { wait: [], busy: 0, max: 3, hold: 0 };
   const tileLoad = async p => {
     const m = p.url.match(/pdfmap:\/\/([\w-]+)\/(\d+)\/(\d+)\/(\d+)/), it = m && Maps.st.items.find(i => i.id === m[1]);
     if (!m || !it || !it.model) return { data: EMPTY_TILE };
@@ -51,12 +51,13 @@ if (PdfMap && typeof maplibregl !== 'undefined') {
     } catch { return { data: EMPTY_TILE }; }
   };
   const tilePump = () => {
-    while (tileQ.busy < tileQ.max && tileQ.wait.length) {
+    while (!tileQ.hold && tileQ.busy < tileQ.max && tileQ.wait.length) {
       const j = tileQ.wait.pop();
       if (j.abort && j.abort.signal && j.abort.signal.aborted) { j.res({ data: EMPTY_TILE }); continue; }
       tileQ.busy++; tileLoad(j.p).then(j.res).finally(() => { tileQ.busy--; tilePump(); });
     }
   };
+  window.vacHold = d => { tileQ.hold = Math.max(0, tileQ.hold + d); tilePump(); };   // pendant le rendu d'une VAC, plus de nouvelles tuiles OACI (sinon elles monopolisent le moteur PDF)
   maplibregl.addProtocol('pdfmap', (p, abort) => new Promise(res => { tileQ.wait.push({ p, abort, res }); tilePump(); }));
 }
 

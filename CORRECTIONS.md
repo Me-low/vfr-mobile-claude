@@ -21,6 +21,11 @@
 - www/js/winds.js : niveaux de vent jusqu'à 500 hPa (environ FL180)
 - plugins/capacitor-pdfmap/.../PdfMapPlugin.java : lecture de fichiers binaires (ZIP du SIA)
 
+## VAC : seuil automatique selon la taille, commande locale par VAC
+- www/js/app.js : seuil d'apparition calculé pour chaque VAC d'après sa taille réelle ; commande (pages, recentrer, masquer) posée sur chaque VAC ; repli en tuiles visible à tous les zooms
+- www/js/maps.js : le rendu d'une VAC passe avant les tuiles de la carte OACI
+- www/index.html, www/css/app.css : conteneur et style des commandes locales (l'ancienne pilule du haut est supprimée)
+
 ## Menu Cartes et VAC
 - www/index.html, www/js/maps.js, www/css/app.css : menu Cartes refait (une fiche par aérodrome avec ses pages, curseur d'opacité, interrupteur « affichage automatique », boutons inutiles supprimés : « Calage .json », bouton flottant « Carte OACI »)
 - www/js/app.js : plusieurs VAC affichées en même temps (une couche par VAC), apparition/disparition automatique selon le zoom et la vue
