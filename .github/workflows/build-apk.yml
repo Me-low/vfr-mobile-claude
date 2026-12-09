@@ -16,6 +16,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Appliquer patch.zip s'il a été déposé à la racine du dépôt
+        run: |
+          if [ -f patch.zip ]; then
+            rm -rf /tmp/patch && mkdir /tmp/patch && unzip -q patch.zip -d /tmp/patch
+            src=/tmp/patch
+            if [ "$(ls -A $src | wc -l)" -eq 1 ] && [ -d "$src/$(ls -A $src)" ]; then src="$src/$(ls -A $src)"; fi   # zip de GitHub : un dossier unique
+            if [ ! -f "$src/package.json" ] || [ ! -f "$src/www/index.html" ]; then echo "::error::patch.zip invalide : package.json ou www/index.html manquant"; exit 1; fi
+            rm -rf "$src/.git" "$src/.github"   # le workflow lui-même se modifie à la main
+            git ls-files | grep -v -E '^(\.github/|patch\.zip$)' | xargs -d '\n' -r rm -f   # le dépôt devient exactement le contenu du zip (fichiers supprimés compris)
+            cp -a "$src"/. ./
+            rm -f patch.zip
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Mise à jour automatique depuis patch.zip"
+            git push origin HEAD:${GITHUB_REF_NAME}
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -76,9 +94,17 @@ jobs:
               add += '    <uses-feature android:name="android.hardware.location.gps" android:required="false" />\n'
           if add:
               s = s.replace('</manifest>', add + '</manifest>')
-              open(p, 'w', encoding='utf-8').write(s)
-          print('Manifeste :', 'permissions ajoutées' if add else 'déjà complet')
+          if 'largeHeap' not in s:   # rendu des cartes PDF (grosses images) : plus de mémoire disponible
+              s = s.replace('<application', '<application android:largeHeap="true"', 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          print('Manifeste mis à jour')
           PY
+
+      - name: Restaurer la clé de signature debug (mises à jour sans désinstaller)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
 
       - name: Synchroniser Capacitor
         run: npx cap sync android
@@ -89,27 +115,16 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Publier l'APK en artefact
+      - name: Publier l'APK
         uses: actions/upload-artifact@v4
         with:
           name: vfr-mobile-debug
           path: android/app/build/outputs/apk/debug/*.apk
 
-      - name: Générer le nom de version
-        id: version
-        run: echo "tag=v$(date +'%Y.%m.%d')-${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
-
-      - name: Créer une Release GitHub avec l'APK
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: Release ${{ steps.version.outputs.tag }}
-          files: android/app/build/outputs/apk/debug/*.apk
-          generate_release_notes: true
-
   deploy-ota:
     needs: build
     runs-on: ubuntu-latest
+    continue-on-error: true   # si GitHub Pages n'est pas activé, l'APK reste disponible
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -117,3 +132,5 @@ jobs:
       - name: Déployer www/ sur GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+
